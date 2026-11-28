@@ -1,0 +1,227 @@
+local Players = game:GetService("Players")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+
+local player = Players.LocalPlayer
+local playerGui = player:WaitForChild("PlayerGui")
+
+-- Xóa GUI cũ nếu có
+if playerGui:FindFirstChild("DeepVoiceGUI") then
+    playerGui.DeepVoiceGUI:Destroy()
+end
+
+local screenGui = Instance.new("ScreenGui")
+screenGui.Name = "DeepVoiceGUI"
+screenGui.ResetOnSpawn = false
+screenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+screenGui.Parent = playerGui
+
+-- Frame chính (kéo được)
+local main = Instance.new("Frame")
+main.Name = "Main"
+main.Size = UDim2.new(0, 260, 0, 130)
+main.Position = UDim2.new(0.5, -130, 0.3, 0)
+main.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+main.BorderSizePixel = 0
+main.Active = true
+main.Draggable = true
+main.Parent = screenGui
+
+local corner = Instance.new("UICorner")
+corner.CornerRadius = UDim.new(0, 12)
+corner.Parent = main
+
+local stroke = Instance.new("UIStroke")
+stroke.Color = Color3.fromRGB(60, 60, 80)
+stroke.Thickness = 1.5
+stroke.Parent = main
+
+-- Tiêu đề
+local title = Instance.new("TextLabel")
+title.Size = UDim2.new(1, -40, 0, 32)
+title.Position = UDim2.new(0, 12, 0, 6)
+title.BackgroundTransparency = 1
+title.Text = "Giọng Trầm"
+title.TextColor3 = Color3.fromRGB(255, 255, 255)
+title.Font = Enum.Font.GothamBold
+title.TextSize = 16
+title.TextXAlignment = Enum.TextXAlignment.Left
+title.Parent = main
+
+-- Nút đóng
+local closeBtn = Instance.new("TextButton")
+closeBtn.Size = UDim2.new(0, 28, 0, 28)
+closeBtn.Position = UDim2.new(1, -34, 0, 6)
+closeBtn.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+closeBtn.Text = "×"
+closeBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+closeBtn.Font = Enum.Font.GothamBold
+closeBtn.TextSize = 18
+closeBtn.Parent = main
+
+local closeCorner = Instance.new("UICorner")
+closeCorner.CornerRadius = UDim.new(0, 6)
+closeCorner.Parent = closeBtn
+
+-- Label giá trị
+local valueLabel = Instance.new("TextLabel")
+valueLabel.Size = UDim2.new(1, -24, 0, 22)
+valueLabel.Position = UDim2.new(0, 12, 0, 42)
+valueLabel.BackgroundTransparency = 1
+valueLabel.Text = "Pitch: 0.75"
+valueLabel.TextColor3 = Color3.fromRGB(180, 180, 200)
+valueLabel.Font = Enum.Font.Gotham
+valueLabel.TextSize = 14
+valueLabel.TextXAlignment = Enum.TextXAlignment.Left
+valueLabel.Parent = main
+
+-- Thanh slider nền
+local sliderBg = Instance.new("Frame")
+sliderBg.Size = UDim2.new(1, -24, 0, 10)
+sliderBg.Position = UDim2.new(0, 12, 0, 72)
+sliderBg.BackgroundColor3 = Color3.fromRGB(40, 40, 50)
+sliderBg.BorderSizePixel = 0
+sliderBg.Parent = main
+
+local sliderBgCorner = Instance.new("UICorner")
+sliderBgCorner.CornerRadius = UDim.new(1, 0)
+sliderBgCorner.Parent = sliderBg
+
+-- Thanh fill
+local sliderFill = Instance.new("Frame")
+sliderFill.Size = UDim2.new(0.5, 0, 1, 0)
+sliderFill.BackgroundColor3 = Color3.fromRGB(90, 160, 255)
+sliderFill.BorderSizePixel = 0
+sliderFill.Parent = sliderBg
+
+local fillCorner = Instance.new("UICorner")
+fillCorner.CornerRadius = UDim.new(1, 0)
+fillCorner.Parent = sliderFill
+
+-- Nút tròn kéo
+local knob = Instance.new("Frame")
+knob.Size = UDim2.new(0, 18, 0, 18)
+knob.Position = UDim2.new(0.5, -9, 0.5, -9)
+knob.BackgroundColor3 = Color3.fromRGB(255, 255, 255)
+knob.BorderSizePixel = 0
+knob.ZIndex = 2
+knob.Parent = sliderBg
+
+local knobCorner = Instance.new("UICorner")
+knobCorner.CornerRadius = UDim.new(1, 0)
+knobCorner.Parent = knob
+
+-- Nút Reset
+local resetBtn = Instance.new("TextButton")
+resetBtn.Size = UDim2.new(0, 80, 0, 26)
+resetBtn.Position = UDim2.new(0, 12, 1, -36)
+resetBtn.BackgroundColor3 = Color3.fromRGB(50, 50, 65)
+resetBtn.Text = "Bình thường"
+resetBtn.TextColor3 = Color3.fromRGB(220, 220, 220)
+resetBtn.Font = Enum.Font.Gotham
+resetBtn.TextSize = 13
+resetBtn.Parent = main
+
+local resetCorner = Instance.new("UICorner")
+resetCorner.CornerRadius = UDim.new(0, 6)
+resetCorner.Parent = resetBtn
+
+-- ========== Logic ==========
+local currentPitch = 0.75
+local dragging = false
+
+local function getMic()
+    return player:FindFirstChildOfClass("AudioDeviceInput") or player:WaitForChild("AudioDeviceInput", 3)
+end
+
+local function applyPitch(pitch)
+    currentPitch = math.clamp(pitch, 0.55, 1)
+    valueLabel.Text = string.format("Pitch: %.2f", currentPitch)
+
+    local percent = (1 - currentPitch) / 0.45
+    sliderFill.Size = UDim2.new(percent, 0, 1, 0)
+    knob.Position = UDim2.new(percent, -9, 0.5, -9)
+
+    local mic = getMic()
+    if not mic then return end
+
+    -- Xóa cái cũ
+    for _, obj in ipairs(player:GetChildren()) do
+        if obj:IsA("AudioPitchShifter") and obj.Name == "DeepVoice" then
+            obj:Destroy()
+        end
+    end
+
+    if currentPitch >= 0.98 then return end
+
+    local shifter = Instance.new("AudioPitchShifter")
+    shifter.Name = "DeepVoice"
+    shifter.Pitch = currentPitch
+    shifter.WindowSize = Enum.AudioWindowSize.Medium
+    shifter.Parent = player
+
+    pcall(function()
+        local wires = mic:GetConnectedWires("Output")
+        if #wires > 0 then
+            local oldWire = wires[1]
+            local target = oldWire.TargetInstance
+            oldWire:Destroy()
+
+            local w1 = Instance.new("Wire")
+            w1.SourceInstance = mic
+            w1.TargetInstance = shifter
+            w1.Parent = shifter
+
+            local w2 = Instance.new("Wire")
+            w2.SourceInstance = shifter
+            w2.TargetInstance = target
+            w2.Parent = target
+        end
+    end)
+end
+
+-- Kéo slider
+local function updateFromInput(inputPos)
+    local rel = (inputPos.X - sliderBg.AbsolutePosition.X) / sliderBg.AbsoluteSize.X
+    rel = math.clamp(rel, 0, 1)
+    local pitch = 1 - (rel * 0.45)
+    applyPitch(pitch)
+end
+
+sliderBg.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+        updateFromInput(input.Position)
+    end
+end)
+
+knob.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = true
+    end
+end)
+
+UserInputService.InputChanged:Connect(function(input)
+    if dragging and (input.UserInputType == Enum.UserInputType.MouseMovement or input.UserInputType == Enum.UserInputType.Touch) then
+        updateFromInput(input.Position)
+    end
+end)
+
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch then
+        dragging = false
+    end
+end)
+
+resetBtn.MouseButton1Click:Connect(function()
+    applyPitch(1)
+end)
+
+closeBtn.MouseButton1Click:Connect(function()
+    screenGui:Destroy()
+end)
+
+-- Khởi tạo
+applyPitch(0.75)
+
+print("Deep Voice GUI đã load")

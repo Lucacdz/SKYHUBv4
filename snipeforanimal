@@ -641,9 +641,29 @@ end
 local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 local cam0 = workspace.CurrentCamera
 local vp0 = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
-local W = math.clamp(vp0.X - 20, 300, isTouch and 360 or 400)
-local H = math.clamp(vp0.Y - (isTouch and 40 or 100), 340, 540)
-local HEADER_H = 56
+local W = math.clamp(vp0.X - 28, 260, isTouch and 300 or 320)
+local H = math.clamp(vp0.Y - (isTouch and 80 or 140), 280, 420)
+local HEADER_H = 48
+
+-- Parent GUI to gethui/CoreGui so cutscenes & character respawn cannot destroy it
+local function getGuiParent()
+    local ok, hui = pcall(function()
+        if gethui then return gethui() end
+        if get_hidden_gui then return get_hidden_gui() end
+        return nil
+    end)
+    if ok and hui then return hui end
+    local cg = game:GetService("CoreGui")
+    local ok2 = pcall(function()
+        local t = Instance.new("Folder")
+        t.Parent = cg
+        t:Destroy()
+    end)
+    if ok2 then return cg end
+    return PlayerGui
+end
+
+local guiParent = getGuiParent()
 
 local Gui = mk("ScreenGui", {
     Name = "CW_Menu",
@@ -651,7 +671,10 @@ local Gui = mk("ScreenGui", {
     IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     DisplayOrder = 999,
-}, PlayerGui)
+    Parent = guiParent,
+})
+-- ensure parent
+Gui.Parent = guiParent
 _G.CW_Menu = Gui
 
 local ToggleGui = mk("ScreenGui", {
@@ -660,7 +683,9 @@ local ToggleGui = mk("ScreenGui", {
     IgnoreGuiInset = true,
     ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
     DisplayOrder = 1000,
-}, PlayerGui)
+    Parent = guiParent,
+})
+ToggleGui.Parent = guiParent
 
 local Main = mk("CanvasGroup", {
     Name = "Main",
@@ -671,9 +696,9 @@ local Main = mk("CanvasGroup", {
     BorderSizePixel = 0,
     GroupTransparency = 1,
 }, Gui)
-corner(Main, 18)
+corner(Main, 14)
 stroke(Main, C.stroke, 1.4)
-local MainScale = mk("UIScale", { Scale = 0.94 }, Main)
+local MainScale = mk("UIScale", { Scale = 0.96 }, Main)
 
 -- ---------- Toast ----------
 local Toast = mk("TextLabel", {
@@ -726,8 +751,8 @@ mk("Frame", {
 }, Header)
 
 local StatusDot = mk("Frame", {
-    Size = UDim2.fromOffset(11, 11),
-    Position = UDim2.fromOffset(18, 22),
+    Size = UDim2.fromOffset(9, 9),
+    Position = UDim2.fromOffset(14, 19),
     BackgroundColor3 = C.off,
     BorderSizePixel = 0,
     ZIndex = 3,
@@ -736,31 +761,33 @@ corner(StatusDot, 6)
 stroke(StatusDot, C.panel, 2)
 
 mk("TextLabel", {
-    Size = UDim2.new(1, -140, 0, 20),
-    Position = UDim2.fromOffset(38, 10),
+    Size = UDim2.new(1, -120, 0, 18),
+    Position = UDim2.fromOffset(28, 6),
     BackgroundTransparency = 1,
     Text = "SKY HUB",
     TextColor3 = C.text,
     TextXAlignment = Enum.TextXAlignment.Left,
     Font = F_BOLD,
-    TextSize = 16,
+    TextSize = 14,
+    TextTruncate = Enum.TextTruncate.AtEnd,
 }, Header)
 
 local VerTag = mk("TextLabel", {
-    Size = UDim2.fromOffset(90, 14),
-    Position = UDim2.fromOffset(38, 30),
+    Size = UDim2.new(1, -120, 0, 14),
+    Position = UDim2.fromOffset(28, 26),
     BackgroundTransparency = 1,
-    Text = VERSION .. "  •  LUCAC",
-    TextSize = 11,
+    Text = VERSION .. " • LUCAC",
+    TextSize = 10,
     Font = F_MED,
     TextColor3 = C.accent,
     TextXAlignment = Enum.TextXAlignment.Left,
+    TextTruncate = Enum.TextTruncate.AtEnd,
 }, Header)
 
 local function headerBtn(txt, x, col)
     local b = mk("TextButton", {
-        Size = UDim2.fromOffset(32, 32),
-        Position = UDim2.new(1, x, 0.5, -16),
+        Size = UDim2.fromOffset(28, 28),
+        Position = UDim2.new(1, x, 0.5, -14),
         BackgroundColor3 = col or C.card,
         BorderSizePixel = 0,
         AutoButtonColor = false,
@@ -769,18 +796,18 @@ local function headerBtn(txt, x, col)
         Font = F_BOLD,
         TextSize = 16,
     }, Header)
-    corner(b, 10)
+    corner(b, 8)
     stroke(b, C.stroke, 1)
     b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = C.cardHi }, 0.12) end)
     b.MouseLeave:Connect(function() tw(b, { BackgroundColor3 = col or C.card }, 0.12) end)
     return b
 end
 
-local CloseBtn = headerBtn("×", -44, C.card)
-local MinBtn   = headerBtn("–", -82, C.card)
+local CloseBtn = headerBtn("×", -38, C.card)
+local MinBtn   = headerBtn("–", -70, C.card)
 
 -- ---------- Tabs ----------
-local TAB_Y, TAB_H = HEADER_H, 40
+local TAB_Y, TAB_H = HEADER_H, 34
 local TabBar = mk("Frame", {
     Position = UDim2.fromOffset(0, TAB_Y),
     Size = UDim2.new(1, 0, 0, TAB_H),
@@ -815,12 +842,12 @@ local function newPage()
         ScrollingDirection = Enum.ScrollingDirection.Y,
         Visible = false,
     }, PagesHolder)
-    mk("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+    mk("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, p)
     mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 14),
-        PaddingRight = UDim.new(0, 14),
-        PaddingTop = UDim.new(0, 12),
-        PaddingBottom = UDim.new(0, 18),
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 12),
     }, p)
     return p
 end
@@ -865,7 +892,7 @@ for i, name in ipairs(tabNames) do
         Text = name,
         TextColor3 = C.sub,
         Font = F_MED,
-        TextSize = 13,
+        TextSize = 12,
         AutoButtonColor = false,
     }, TabBar)
     tabBtns[i] = b
@@ -892,7 +919,7 @@ local function addCard(parent, height)
         BorderSizePixel = 0,
         LayoutOrder = nextOrder(),
     }, parent)
-    corner(card, 14)
+    corner(card, 10)
     stroke(card, C.stroke, 1)
     return card
 end
@@ -900,46 +927,48 @@ end
 -- Modern pill toggle
 local function addToggle(parent, title, desc, key, default)
     local row = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, desc and 58 or 46),
+        Size = UDim2.new(1, 0, 0, desc and 52 or 40),
         BackgroundTransparency = 1,
         LayoutOrder = nextOrder(),
     }, parent)
 
     mk("TextLabel", {
-        Size = UDim2.new(1, -70, 0, 18),
-        Position = UDim2.fromOffset(0, desc and 8 or 14),
+        Size = UDim2.new(1, -78, 0, 18),
+        Position = UDim2.fromOffset(2, desc and 6 or 11),
         BackgroundTransparency = 1,
         Text = title,
         TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left,
         Font = F_MED,
         TextSize = 13,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, row)
 
     if desc then
         mk("TextLabel", {
-            Size = UDim2.new(1, -70, 0, 14),
-            Position = UDim2.fromOffset(0, 28),
+            Size = UDim2.new(1, -78, 0, 14),
+            Position = UDim2.fromOffset(2, 26),
             BackgroundTransparency = 1,
             Text = desc,
             TextColor3 = C.sub,
             TextXAlignment = Enum.TextXAlignment.Left,
             Font = F_REG,
             TextSize = 11,
+            TextTruncate = Enum.TextTruncate.AtEnd,
         }, row)
     end
 
     local track = mk("Frame", {
-        Size = UDim2.fromOffset(46, 26),
-        Position = UDim2.new(1, -46, 0.5, -13),
+        Size = UDim2.fromOffset(40, 22),
+        Position = UDim2.new(1, -42, 0.5, -11),
         BackgroundColor3 = default and C.accent or C.off,
         BorderSizePixel = 0,
     }, row)
     corner(track, 13)
 
     local knob = mk("Frame", {
-        Size = UDim2.fromOffset(20, 20),
-        Position = UDim2.fromOffset(default and 23 or 3, 3),
+        Size = UDim2.fromOffset(16, 16),
+        Position = UDim2.fromOffset(default and 21 or 3, 3),
         BackgroundColor3 = Color3.new(1, 1, 1),
         BorderSizePixel = 0,
     }, track)
@@ -948,7 +977,7 @@ local function addToggle(parent, title, desc, key, default)
     local function setState(on, anim)
         Config[key] = on
         local col = on and C.accent or C.off
-        local pos = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        local pos = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
         if anim then
             tw(track, { BackgroundColor3 = col }, 0.18)
             tw(knob, { Position = pos }, 0.2, Enum.EasingStyle.Back)
@@ -981,13 +1010,14 @@ local function addSlider(parent, title, key, minV, maxV, step)
     }, card)
 
     local label = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 16),
+        Size = UDim2.new(1, 0, 0, 18),
         BackgroundTransparency = 1,
         Text = title .. ": " .. tostring(Config[key]),
         TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left,
         Font = F_MED,
         TextSize = 13,
+        TextTruncate = Enum.TextTruncate.AtEnd,
     }, card)
 
     local barBg = mk("Frame", {
@@ -1035,7 +1065,7 @@ end
 
 local function addButton(parent, text, cb, color)
     local b = mk("TextButton", {
-        Size = UDim2.new(1, 0, 0, 42),
+        Size = UDim2.new(1, 0, 0, 36),
         BackgroundColor3 = color or C.card,
         BorderSizePixel = 0,
         AutoButtonColor = false,
@@ -1045,7 +1075,7 @@ local function addButton(parent, text, cb, color)
         TextSize = 14,
         LayoutOrder = nextOrder(),
     }, parent)
-    corner(b, 12)
+    corner(b, 10)
     stroke(b, C.stroke, 1)
     pressFx(b)
     b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = (color or C.card):Lerp(Color3.new(1,1,1), 0.08) }, 0.12) end)
@@ -1085,24 +1115,26 @@ do
     }, card)
 
     ui.stateLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 20),
+        Size = UDim2.new(1, 0, 0, 22),
         BackgroundTransparency = 1,
         Text = "idle",
         TextColor3 = C.text,
         Font = F_BOLD,
         TextSize = 14,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = nextOrder(),
     }, card)
 
     ui.targetLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
+        Size = UDim2.new(1, 0, 0, 20),
         BackgroundTransparency = 1,
         Text = "Target: —",
         TextColor3 = C.sub,
         Font = F_REG,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = nextOrder(),
     }, card)
 end
@@ -1129,7 +1161,7 @@ do
 
     for _, t in ipairs(tierList) do
         local row = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, 36),
+            Size = UDim2.new(1, 0, 0, 32),
             BackgroundTransparency = 1,
             LayoutOrder = nextOrder(),
         }, card)
@@ -1143,7 +1175,7 @@ do
         corner(dot, 5)
 
         mk("TextLabel", {
-            Size = UDim2.new(1, -70, 1, 0),
+            Size = UDim2.new(1, -78, 1, 0),
             Position = UDim2.fromOffset(18, 0),
             BackgroundTransparency = 1,
             Text = t.name,
@@ -1152,23 +1184,24 @@ do
             TextSize = 13,
             TextXAlignment = Enum.TextXAlignment.Left,
             TextYAlignment = Enum.TextYAlignment.Center,
+            TextTruncate = Enum.TextTruncate.AtEnd,
         }, row)
 
         local track = mk("Frame", {
-            Size = UDim2.fromOffset(42, 24),
-            Position = UDim2.new(1, -42, 0.5, -12),
+            Size = UDim2.fromOffset(38, 20),
+            Position = UDim2.new(1, -40, 0.5, -10),
             BackgroundColor3 = C.off,
             BorderSizePixel = 0,
         }, row)
-        corner(track, 12)
+        corner(track, 10)
 
         local knob = mk("Frame", {
-            Size = UDim2.fromOffset(18, 18),
+            Size = UDim2.fromOffset(14, 14),
             Position = UDim2.fromOffset(3, 3),
             BackgroundColor3 = Color3.new(1, 1, 1),
             BorderSizePixel = 0,
         }, track)
-        corner(knob, 9)
+        corner(knob, 7)
 
         local function setSkip(on)
             Config.SkipTiers[t.name] = on or nil
@@ -1197,24 +1230,26 @@ do
     mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
     ui.killsLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 22),
+        Size = UDim2.new(1, 0, 0, 24),
         BackgroundTransparency = 1,
         Text = "Catches: 0",
         TextColor3 = C.text,
         Font = F_BOLD,
         TextSize = 15,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = nextOrder(),
     }, card)
 
     ui.lastLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
+        Size = UDim2.new(1, 0, 0, 20),
         BackgroundTransparency = 1,
         Text = "Last: —",
         TextColor3 = C.sub,
         Font = F_REG,
         TextSize = 12,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextTruncate = Enum.TextTruncate.AtEnd,
         LayoutOrder = nextOrder(),
     }, card)
 
@@ -1267,7 +1302,7 @@ do
     ui.histRows = {}
     for i = 1, 8 do
         local row = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, 36),
+            Size = UDim2.new(1, 0, 0, 32),
             BackgroundColor3 = C.panel,
             BorderSizePixel = 0,
             Visible = false,
@@ -1284,7 +1319,7 @@ do
         corner(bar, 2)
 
         local nameL = mk("TextLabel", {
-            Size = UDim2.new(1, -90, 0, 16),
+            Size = UDim2.new(1, -100, 0, 16),
             Position = UDim2.fromOffset(18, 4),
             BackgroundTransparency = 1,
             Text = "",
@@ -1296,7 +1331,7 @@ do
         }, row)
 
         local subL = mk("TextLabel", {
-            Size = UDim2.new(1, -90, 0, 14),
+            Size = UDim2.new(1, -100, 0, 14),
             Position = UDim2.fromOffset(18, 18),
             BackgroundTransparency = 1,
             Text = "",
@@ -1304,6 +1339,7 @@ do
             Font = F_REG,
             TextSize = 10,
             TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
         }, row)
 
         local tag = mk("TextLabel", {
@@ -1465,8 +1501,8 @@ end))
 
 -- Floating RZ button
 local ToggleBtn = mk("TextButton", {
-    Size = UDim2.fromOffset(46, 46),
-    Position = UDim2.new(0, 12, 0.5, -23),
+    Size = UDim2.fromOffset(40, 40),
+    Position = UDim2.new(0, 10, 0.5, -20),
     BackgroundColor3 = C.panel,
     AutoButtonColor = false,
     Text = "SKY",
@@ -1475,7 +1511,7 @@ local ToggleBtn = mk("TextButton", {
     TextSize = 14,
     BorderSizePixel = 0,
 }, ToggleGui)
-corner(ToggleBtn, 23)
+corner(ToggleBtn, 20)
 ui.cwStroke = stroke(ToggleBtn, C.stroke, 2)
 pressFx(ToggleBtn)
 ToggleBtn.MouseButton1Click:Connect(function() setMenu(not menuOpen) end)
@@ -1501,13 +1537,13 @@ track(RunService.RenderStepped:Connect(function()
     if Config.AutoHunt then
         local p = 0.5 + 0.5 * math.sin(os.clock() * 3.8)
         StatusDot.BackgroundTransparency = 0.4 * p
-        local s = 11 + 2.5 * p
+        local s = 9 + 2 * p
         StatusDot.Size = UDim2.fromOffset(s, s)
-        StatusDot.Position = UDim2.fromOffset(18 - (s - 11) / 2, 22 - (s - 11) / 2)
+        StatusDot.Position = UDim2.fromOffset(14 - (s - 9) / 2, 19 - (s - 9) / 2)
     else
         StatusDot.BackgroundTransparency = 0
-        StatusDot.Size = UDim2.fromOffset(11, 11)
-        StatusDot.Position = UDim2.fromOffset(18, 22)
+        StatusDot.Size = UDim2.fromOffset(9, 9)
+        StatusDot.Position = UDim2.fromOffset(14, 19)
     end
 end))
 
@@ -1535,6 +1571,15 @@ env.CW_Unload = function()
     pcall(function() Gui:Destroy() end)
     pcall(function() ToggleGui:Destroy() end)
 end
+
+
+-- Keep GUI alive across cutscenes / respawn
+track(LocalPlayer.CharacterAdded:Connect(function()
+    task.defer(function()
+        if Gui and Gui.Parent == nil then Gui.Parent = guiParent end
+        if ToggleGui and ToggleGui.Parent == nil then ToggleGui.Parent = guiParent end
+    end)
+end))
 
 -- Start
 selectTab(1, true)

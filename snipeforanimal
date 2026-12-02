@@ -55,6 +55,10 @@ local Config = {
 
     AutoBoost = false,
     BoostDelay = 3,
+
+    AutoSwitchZone = true,  -- tự chuyển zone khi hết thời gian empty
+    ProtectRare = true,     -- không chuyển zone nếu còn pet xịn trong zone
+    RareTopN = 3,           -- top N tier được coi là "xịn"
 }
 
 -- ========== MODULE LOADER ==========
@@ -707,9 +711,35 @@ local function huntStep()
         Stats.state = string.format("zone • empty %.0fs%s",
             os.clock() - noTargetSince,
             Stats.skipped > 0 and (" (skip " .. Stats.skipped .. ")") or "")
-        if Config.AutoZone and os.clock() - noTargetSince >= Config.SwitchAfter then
-            noTargetSince = nil
-            switchZone(inZone)
+        if Config.AutoZone and Config.AutoSwitchZone and os.clock() - noTargetSince >= Config.SwitchAfter then
+            local allow = true
+            if Config.ProtectRare and inZone then
+                -- còn pet top-tier trong HerdView thuộc zone hiện tại thì không chuyển
+                local hv = workspace:FindFirstChild("HerdView")
+                if hv then
+                    local top = {}
+                    for i = 1, math.min(Config.RareTopN or 3, #tierList) do
+                        top[tierList[i].name] = true
+                    end
+                    for _, model in hv:GetChildren() do
+                        if model:IsA("Model") and model:GetAttribute("HerdId") then
+                            local tname = animalTierOf(model.Name)
+                            if top[tname] or special[model.Name] then
+                                local pos = targetPos(model)
+                                if pos and zoneUnder(pos) == inZone then
+                                    allow = false
+                                    Stats.state = "protect rare: " .. model.Name
+                                    break
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+            if allow then
+                noTargetSince = nil
+                switchZone(inZone)
+            end
         end
     end
 end
@@ -828,9 +858,11 @@ end
 local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 local cam0 = workspace.CurrentCamera
 local vp0 = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
-local W = math.clamp(vp0.X - 40, 240, isTouch and 280 or 300)
-local H = math.clamp(vp0.Y - (isTouch and 100 or 160), 260, 380)
-local HEADER_H = 44
+local W = math.clamp(vp0.X - 48, 230, isTouch and 260 or 280)
+local H = math.clamp(vp0.Y - (isTouch and 120 or 180), 240, 340)
+local HEADER_H = 42
+local MIN_W, MIN_H = 220, 200
+local MAX_W, MAX_H = isTouch and 320 or 380, isTouch and 420 or 500
 
 -- Parent GUI to gethui/CoreGui so cutscenes & character respawn cannot destroy it
 local function getGuiParent()
@@ -885,7 +917,50 @@ local Main = mk("CanvasGroup", {
 }, Gui)
 corner(Main, 14)
 stroke(Main, C.stroke, 1.4)
-local MainScale = mk("UIScale", { Scale = 0.96 }, Main)
+local MainScale = mk("UIScale", { Scale = 1 }, Main)
+
+-- Resize handle (bottom-right)
+local ResizeHit = mk("TextButton", {
+    Size = UDim2.fromOffset(22, 22),
+    Position = UDim2.new(1, -22, 1, -22),
+    BackgroundTransparency = 1,
+    Text = "",
+    AutoButtonColor = false,
+    ZIndex = 20,
+}, Main)
+local ResizeMark = mk("Frame", {
+    Size = UDim2.fromOffset(10, 10),
+    Position = UDim2.new(1, -14, 1, -14),
+    BackgroundColor3 = C.stroke,
+    BorderSizePixel = 0,
+    ZIndex = 21,
+}, Main)
+corner(ResizeMark, 2)
+do
+    local resizing, rStart, w0, h0 = false, nil, W, H
+    ResizeHit.InputBegan:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            resizing = true
+            rStart = i.Position
+            w0, h0 = Main.AbsoluteSize.X, Main.AbsoluteSize.Y
+        end
+    end)
+    track(UserInputService.InputChanged:Connect(function(i)
+        if not resizing then return end
+        if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
+            local d = i.Position - rStart
+            local nw = math.clamp(w0 + d.X, MIN_W, MAX_W)
+            local nh = math.clamp(h0 + d.Y, MIN_H, MAX_H)
+            W, H = nw, nh
+            Main.Size = UDim2.fromOffset(nw, nh)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(i)
+        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+            resizing = false
+        end
+    end))
+end
 
 -- ---------- Toast ----------
 local Toast = mk("TextLabel", {
@@ -1027,9 +1102,15 @@ local function newPage()
         ScrollBarThickness = 3,
         ScrollBarImageColor3 = C.stroke,
         ScrollingDirection = Enum.ScrollingDirection.Y,
+        VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
         Visible = false,
     }, PagesHolder)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+    local lay = mk("UIListLayout", {
+        Padding = UDim.new(0, 6),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+        FillDirection = Enum.FillDirection.Vertical,
+        HorizontalAlignment = Enum.HorizontalAlignment.Center,
+    }, p)
     mk("UIPadding", {
         PaddingLeft = UDim.new(0, 8),
         PaddingRight = UDim.new(0, 8),
@@ -1180,44 +1261,50 @@ local function addToggle(parent, title, desc, key, default)
 end
 
 local function addSlider(parent, title, key, minV, maxV, step)
-    local card = addCard(parent, 70)
+    local card = addCard(parent, 56)
     mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 14),
-        PaddingRight = UDim.new(0, 14),
-        PaddingTop = UDim.new(0, 10),
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+        PaddingTop = UDim.new(0, 6),
+        PaddingBottom = UDim.new(0, 6),
     }, card)
 
     local label = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
+        Size = UDim2.new(1, 0, 0, 16),
         BackgroundTransparency = 1,
         Text = title .. ": " .. tostring(Config[key]),
         TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left,
         Font = F_MED,
-        TextSize = 13,
+        TextSize = 12,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, card)
 
-    local barBg = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, 8),
-        Position = UDim2.fromOffset(0, 38),
+    local barBg = mk("TextButton", {
+        Size = UDim2.new(1, 0, 0, 14),
+        Position = UDim2.fromOffset(0, 28),
         BackgroundColor3 = C.off,
         BorderSizePixel = 0,
+        Text = "",
+        AutoButtonColor = false,
     }, card)
-    corner(barBg, 4)
+    corner(barBg, 7)
 
     local fill = mk("Frame", {
-        Size = UDim2.new((Config[key] - minV) / (maxV - minV), 0, 1, 0),
+        Size = UDim2.new(math.clamp((Config[key] - minV) / math.max(maxV - minV, 1), 0, 1), 0, 1, 0),
         BackgroundColor3 = C.accent,
         BorderSizePixel = 0,
     }, barBg)
-    corner(fill, 4)
+    corner(fill, 7)
 
     local dragging = false
     local function update(x)
-        local rel = math.clamp((x - barBg.AbsolutePosition.X) / barBg.AbsoluteSize.X, 0, 1)
+        local abs = barBg.AbsolutePosition.X
+        local size = math.max(barBg.AbsoluteSize.X, 1)
+        local rel = math.clamp((x - abs) / size, 0, 1)
         local val = minV + rel * (maxV - minV)
         if step then val = math.floor(val / step + 0.5) * step end
+        val = math.clamp(val, minV, maxV)
         Config[key] = val
         fill.Size = UDim2.new(rel, 0, 1, 0)
         label.Text = title .. ": " .. tostring(val)
@@ -1565,12 +1652,15 @@ do
     addToggle(card, "Skip Intro", nil, "SkipIntro", true)
     addToggle(card, "Send Shot FX", nil, "SendShotFx", true)
     addToggle(card, "Auto Boost", nil, "AutoBoost", false)
+    addToggle(card, "Auto Switch Zone", nil, "AutoSwitchZone", true)
+    addToggle(card, "Protect Rare Pet", nil, "ProtectRare", true)
 end
 
 addSlider(pSet, "Max Angle", "MaxAngle", 20, 120, 5)
-addSlider(pSet, "Extra Delay (x0.05s)", "ExtraDelay", 0, 20, 1)
-addSlider(pSet, "Switch After (s)", "SwitchAfter", 3, 20, 1)
-addSlider(pSet, "Boost Delay (x0.1s)", "BoostDelay", 1, 15, 1)
+addSlider(pSet, "Extra Delay", "ExtraDelay", 0, 20, 1)
+addSlider(pSet, "Switch After (s)", "SwitchAfter", 3, 30, 1)
+addSlider(pSet, "Boost Delay", "BoostDelay", 1, 15, 1)
+addSlider(pSet, "Rare Top N", "RareTopN", 1, 6, 1)
 
 addButton(pSet, "Unload Script", function()
     if env.CW_Unload then env.CW_Unload() end

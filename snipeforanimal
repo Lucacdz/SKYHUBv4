@@ -273,10 +273,13 @@ local function allTiersSkipped()
     return true
 end
 
--- ========== ZONE / SHOOT LOGIC (kept from v6.1) ==========
+-- ========== ZONE / TARGET / SHOOT (restored from original) ==========
 local shotCooldown = (Herd_m and tonumber(Herd_m.ShotCooldown)) or 0.3
 local RETRY = 1.2
 local shotAt = {}
+Stats.skipped = 0
+Stats.shots = 0
+Stats.edge = "?"
 
 local function zoneHeight() return (ZoneCfg and ZoneCfg.Height) or 20 end
 
@@ -303,6 +306,7 @@ end
 local function zoneTop(z) return (z.CFrame * CFrame.new(0, z.Size.Y / 2, 0)).Position end
 
 local function canShootZ(z)
+    if type(z) ~= "number" then return true end
     if not ScopeReach_m then return true end
     local ok, r = pcall(function()
         return ScopeReach_m.canShoot(ScopeReach_m.zoomOf(LocalPlayer), z)
@@ -365,89 +369,258 @@ local function targetPos(model)
     return hrp and hrp.Position
 end
 
-local function findTargets(inZone)
-    local list = {}
+-- Animals live under workspace.HerdView and have HerdId attribute
+local function evalAnimals(useAngle)
+    local out = {}
+    local hv = workspace:FindFirstChild("HerdView")
+    if not hv then return out end
     local cam = workspace.CurrentCamera
     local camPos = cam and cam.CFrame.Position or Vector3.zero
-    local facing = currentFacing()
-
-    for _, m in workspace:GetChildren() do
-        if m:IsA("Model") and isAnimal(m.Name) and passesFilter(m.Name) then
-            local pos = targetPos(m)
-            if pos then
-                local inZ = zoneUnder(pos)
-                if not inZone or inZ == inZone then
-                    local dir = (pos - camPos)
-                    local dist = dir.Magnitude
-                    if dist > 1 then
-                        local flat = Vector3.new(dir.X, 0, dir.Z)
-                        local ang = 180
-                        if flat.Magnitude > 0.01 then
-                            ang = math.deg(math.acos(math.clamp(flat.Unit:Dot(facing), -1, 1)))
+    local facing, ca
+    if useAngle then
+        local lim = Config.MaxAngle
+        if ScopeCfg and type(ScopeCfg.YawLimit) == "number" then lim = math.min(lim, ScopeCfg.YawLimit - 2) end
+        facing, ca = currentFacing(), math.cos(math.rad(math.max(lim, 5)))
+    end
+    local now = os.clock()
+    local skipped = 0
+    for _, model in hv:GetChildren() do
+        if model:IsA("Model") and model:GetAttribute("HerdId") and isAnimal(model.Name) then
+            local ok, pv = pcall(function() return model:GetPivot() end)
+            if ok and pv and canShootZ(pv.Position.Z)
+                and not (shotAt[model] and now - shotAt[model] < RETRY) then
+                if not passesFilter(model.Name) then
+                    skipped += 1
+                else
+                    local pos = targetPos(model) or pv.Position
+                    local pass = true
+                    if useAngle then
+                        local flat = Vector3.new(pos.X - camPos.X, 0, pos.Z - camPos.Z)
+                        if flat.Magnitude > 1 and flat.Unit:Dot(facing) < ca then pass = false end
+                    end
+                    if pass then
+                        local dist = (pos - camPos).Magnitude
+                        local score
+                        if Config.PreferBest then
+                            score = animalScore(model.Name) - dist * 0.0001
+                        else
+                            score = -dist
                         end
-                        if ang <= Config.MaxAngle then
-                            list[#list + 1] = {
-                                model = m,
-                                name = m.Name,
-                                pos = pos,
-                                score = animalScore(m.Name),
-                                dist = dist,
-                                ang = ang,
-                            }
-                        end
+                        out[#out + 1] = { model = model, pos = pos, dist = dist, score = score }
                     end
                 end
             end
         end
     end
+    Stats.skipped = skipped
+    return out
+end
 
-    table.sort(list, function(a, b)
-        if Config.PreferBest then
-            if a.score ~= b.score then return a.score > b.score end
+local function bestOf(list)
+    local best
+    for _, e in list do
+        if not best or e.score > best.score then best = e end
+    end
+    return best
+end
+
+local function zoneNear(pos)
+    local best, bd = nil, math.huge
+    for _, z in CollectionService:GetTagged("ScopeZone") do
+        if z:IsA("BasePart") and z:IsDescendantOf(workspace) then
+            local d = Vector3.new(z.Position.X - pos.X, 0, z.Position.Z - pos.Z).Magnitude
+            if d < bd then best, bd = z, d end
         end
-        return a.dist < b.dist
-    end)
-    return list
+    end
+    return best
 end
 
-local function shootAt(pos, name)
-    if not HerdShoot then return false end
-    local now = os.clock()
-    if shotAt[name] and now - shotAt[name] < shotCooldown then return false end
-    shotAt[name] = now
+local Hunt = { target = nil }
+local function pickTarget()
+    local list = evalAnimals(true)
+    local best = bestOf(list)
+    Hunt.target = best and best.model or nil
+    return Hunt.target
+end
 
+local rayParams = RaycastParams.new()
+rayParams.FilterType = Enum.RaycastFilterType.Include
+local function crosshairAnimal()
+    local hv = workspace:FindFirstChild("HerdView")
     local cam = workspace.CurrentCamera
-    if not cam then return false end
-
-    if Config.AutoAim then
-        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos)
-    end
-
-    local ok = pcall(function()
-        HerdShoot:FireServer(pos, name)
-    end)
-    if Config.SendShotFx and ShotFx then
-        pcall(function() ShotFx:FireServer(pos) end)
-    end
-    return ok
+    if not hv or not cam then return nil end
+    rayParams.FilterDescendantsInstances = { hv }
+    local r = workspace:Raycast(cam.CFrame.Position, cam.CFrame.LookVector * 4000, rayParams)
+    if not r then return nil end
+    local m = r.Instance:FindFirstAncestorWhichIsA("Model")
+    if m and m:GetAttribute("HerdId") and isAnimal(m.Name) then return m end
+    return nil
 end
 
-local function switchZone(cur)
-    local zones = zoneList()
-    if #zones == 0 then return end
-    local idx = 1
-    for i, z in zones do
-        if z == cur then idx = i + 1; break end
+local function clickShoot()
+    if typeof(mouse1click) == "function" then
+        pcall(mouse1click)
+    else
+        local vp = workspace.CurrentCamera.ViewportSize
+        local inset = GuiService:GetGuiInset()
+        local x, y = vp.X / 2, vp.Y / 2 + inset.Y / 2
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, true, game, 1)
+        task.wait()
+        VirtualInputManager:SendMouseButtonEvent(x, y, 0, false, game, 1)
     end
-    if idx > #zones then idx = 1 end
-    local target = zones[idx]
+end
+
+-- Continuous aim (when not DirectShot)
+RunService:BindToRenderStep("CW_Aim", Enum.RenderPriority.Camera.Value + 2, function()
+    if not (Config.AutoHunt and Config.AutoAim) or Config.DirectShot then return end
+    local c, _, hrp = getChar()
+    if not c or not hrp or not zoneUnder(hrp.Position) then return end
+    local model = pickTarget()
+    local cam = workspace.CurrentCamera
+    if not model or not cam then return end
+    local pos = targetPos(model)
+    if not pos then return end
+    cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos)
+end)
+
+-- Shoot loop (correct HerdId remote)
+local lastFire = 0
+task.spawn(function()
+    while Running do
+        task.wait(0.05)
+        if not (Config.AutoHunt and Config.AutoShoot) then continue end
+        local gap = shotCooldown + 0.05 + (Config.ExtraDelay or 0) / 10
+        if os.clock() - lastFire < gap then continue end
+
+        local c, _, hrp = getChar()
+        if not c or not hrp then continue end
+
+        if ShotCutscene_m and ShotCutscene_m.isPlaying then
+            local ok, playing = pcall(ShotCutscene_m.isPlaying)
+            if ok and playing then continue end
+        end
+
+        if Config.DirectShot then
+            if not HerdShoot or not zoneUnder(hrp.Position) then continue end
+            local best = bestOf(evalAnimals(false))
+            if best then
+                local id = best.model:GetAttribute("HerdId")
+                if id ~= nil then
+                    lastFire = os.clock()
+                    shotAt[best.model] = lastFire
+                    Stats.target = best.model.Name
+                    Stats.targetTier = animalTierOf(best.model.Name)
+                    Stats.shots += 1
+                    if Config.SendShotFx and ShotFx then
+                        pcall(function() ShotFx:FireServer(best.pos) end)
+                    end
+                    pcall(function() HerdShoot:FireServer(id) end)
+                end
+            else
+                Stats.target = nil
+                Stats.targetTier = "?"
+            end
+        else
+            -- Aim + click mode
+            local model = crosshairAnimal()
+            local cam = workspace.CurrentCamera
+            if model and cam then
+                local ok, pv = pcall(function() return model:GetPivot() end)
+                if ok and pv and canShootZ(pv.Position.Z) and passesFilter(model.Name) then
+                    lastFire = os.clock()
+                    shotAt[model] = lastFire
+                    Stats.target = model.Name
+                    Stats.targetTier = animalTierOf(model.Name)
+                    Stats.shots += 1
+                    clickShoot()
+                end
+            end
+        end
+    end
+end)
+
+local function enterZone(z)
     local c, hum, hrp = getChar()
-    if not hrp then return end
-    local top = zoneTop(target)
-    hrp.CFrame = CFrame.lookAt(top + Vector3.new(0, 3, 0), top + zoneFacing(target) * 10)
+    if not c or not hum or not hrp then return end
+    local pos = zoneTop(z) + Vector3.new(0, hum.HipHeight + hrp.Size.Y / 2 + 0.5, 0)
+    c:PivotTo(CFrame.lookAt(pos, pos + zoneFacing(z)))
+    hrp.AssemblyLinearVelocity = Vector3.zero
 end
 
--- AFK Boost
+local function leaveZones()
+    local c, _, hrp = getChar()
+    if not c or not hrp then return end
+    c:PivotTo(c:GetPivot() + Vector3.new(0, zoneHeight() + 30, 0))
+    hrp.AssemblyLinearVelocity = Vector3.zero
+end
+
+local function exitScope()
+    if Scope_m and type(Scope_m.exit) == "function" then pcall(Scope_m.exit) end
+end
+
+local function bestZone()
+    local best = bestOf(evalAnimals(false))
+    if best then return zoneNear(best.pos) end
+    return nil
+end
+
+local function nextInList(cur)
+    local list = zoneList()
+    if #list == 0 then return nil end
+    for i, z in list do
+        if z == cur then return list[i % #list + 1] end
+    end
+    return list[1]
+end
+
+local function hasGun()
+    local function isGun(t)
+        return t:IsA("Tool") and t:FindFirstChild("Handle") and t:GetAttribute("GunId")
+    end
+    local char = LocalPlayer.Character
+    if char then
+        for _, t in char:GetChildren() do if isGun(t) then return true end end
+    end
+    local bp = LocalPlayer:FindFirstChildOfClass("Backpack")
+    if bp then
+        for _, t in bp:GetChildren() do if isGun(t) then return true end end
+    end
+    return false
+end
+
+local lastUseFire = 0
+local function ensureMaxRange()
+    if not (Config.MaxRange and ScopeUse and ScopeCfg) then return false end
+    local attr = ScopeCfg.UseAttribute
+    if type(attr) ~= "string" then return false end
+    local use = LocalPlayer:GetAttribute(attr)
+    if type(use) ~= "number" then use = 1 end
+    if use < 0.999 and os.clock() - lastUseFire > 2 then
+        lastUseFire = os.clock()
+        pcall(function() ScopeUse:FireServer(1) end)
+        return true
+    end
+    return false
+end
+
+local busy = false
+local function switchZone(current)
+    busy = true
+    Stats.state = "switching zone..."
+    exitScope()
+    leaveZones()
+    task.wait(0.4)
+    local c, _, hrp = getChar()
+    if hrp then hrp.AssemblyLinearVelocity = Vector3.zero end
+    local z = bestZone()
+    if not z or z == current then z = nextInList(current) end
+    if ensureMaxRange() then task.wait(0.5) end
+    if z and c then enterZone(z) end
+    task.wait(0.5)
+    busy = false
+end
+
+-- AFK Boost (simple)
 local function tryBoost()
     if not Config.AutoBoost then return end
     local gui = PlayerGui:FindFirstChild("AfkStation")
@@ -455,75 +628,89 @@ local function tryBoost()
     local btn = gui:FindFirstChild("Tap", true)
     if btn and btn:IsA("GuiButton") and btn.Visible and btn.AbsoluteSize.X > 0 then
         pcall(function()
-            VirtualInputManager:SendMouseButtonEvent(
-                btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
-                btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
-                0, true, game, 1
-            )
-            task.wait(0.05)
-            VirtualInputManager:SendMouseButtonEvent(
-                btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
-                btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
-                0, false, game, 1
-            )
+            if typeof(firesignal) == "function" then
+                pcall(firesignal, btn.Activated)
+            else
+                VirtualInputManager:SendMouseButtonEvent(
+                    btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
+                    btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
+                    0, true, game, 1
+                )
+                task.wait(0.05)
+                VirtualInputManager:SendMouseButtonEvent(
+                    btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
+                    btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
+                    0, false, game, 1
+                )
+            end
         end)
     end
 end
 
--- Main hunt loop
 local noTargetSince = nil
-local lastBoost = 0
 
 local function huntStep()
+    local e = edgeZ()
+    Stats.edge = e and string.format("%.0f", e) or "?"
+
     if not Config.AutoHunt then
         Stats.state = "paused"
-        Stats.target = nil
+        noTargetSince = nil
+        return
+    end
+    if busy then return end
+
+    local c, _, hrp = getChar()
+    if not c then
+        Stats.state = "waiting for character"
         return
     end
 
-    local c, hum, hrp = getChar()
-    if not hrp then
-        Stats.state = "no character"
+    if allTiersSkipped() then
+        Stats.state = "ALL TIERS SKIPPED (Filter tab)"
         return
     end
 
-    -- gun check (simple)
-    local tool = c:FindFirstChildOfClass("Tool")
-    if not tool then
+    if LocalPlayer:GetAttribute("AfkTraining") then
+        Stats.state = "AFK training active"
+        return
+    end
+
+    if not hasGun() then
         Stats.state = "no gun (EQUIP A GUN)"
         return
     end
 
     local inZone = zoneUnder(hrp.Position)
-    if Config.AutoZone and not inZone then
-        Stats.state = "moving to zone"
-        switchZone(nil)
-        task.wait(0.6)
-        return
-    end
 
-    local targets = findTargets(inZone)
-    if #targets == 0 then
-        Stats.state = "no target"
-        Stats.target = nil
-        if not noTargetSince then noTargetSince = os.clock() end
-        if os.clock() - noTargetSince >= Config.SwitchAfter then
-            noTargetSince = nil
-            switchZone(inZone)
+    if Config.AutoZone and not inZone then
+        local z = bestZone() or zoneList()[1]
+        if z then
+            Stats.state = "heading to zone"
+            if ensureMaxRange() then task.wait(0.5) end
+            enterZone(z)
+        else
+            Stats.state = "zone not found"
         end
         return
     end
 
-    noTargetSince = nil
-    local best = targets[1]
-    Stats.target = best.name
-    Stats.targetTier = animalTierOf(best.name)
-    Stats.state = "hunting " .. best.name
-
-    if Config.AutoShoot then
-        local delay = (Config.ExtraDelay or 0) * 0.05
-        if delay > 0 then task.wait(delay) end
-        shootAt(best.pos, best.name)
+    local list = evalAnimals(false)
+    if #list > 0 then
+        noTargetSince = nil
+        local b = bestOf(list)
+        Stats.target = b.model.Name
+        Stats.targetTier = animalTierOf(b.model.Name)
+        Stats.state = string.format("zone • %d targets (best: %s)", #list, b.model.Name)
+    else
+        noTargetSince = noTargetSince or os.clock()
+        Stats.state = string.format("zone • empty %.0fs%s",
+            os.clock() - noTargetSince,
+            Stats.skipped > 0 and (" (skip " .. Stats.skipped .. ")") or "")
+        if Config.AutoZone and os.clock() - noTargetSince >= Config.SwitchAfter then
+            noTargetSince = nil
+            switchZone(inZone)
+        end
     end
 end
 
@@ -534,7 +721,7 @@ task.spawn(function()
         local ok, err = pcall(huntStep)
         if not ok and os.clock() - lastWarn > 5 then
             lastWarn = os.clock()
-            warn("[CW] huntStep: " .. tostring(err))
+            warn("[SKY] huntStep: " .. tostring(err))
         end
     end
 end)
@@ -641,9 +828,9 @@ end
 local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
 local cam0 = workspace.CurrentCamera
 local vp0 = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
-local W = math.clamp(vp0.X - 28, 260, isTouch and 300 or 320)
-local H = math.clamp(vp0.Y - (isTouch and 80 or 140), 280, 420)
-local HEADER_H = 48
+local W = math.clamp(vp0.X - 40, 240, isTouch and 280 or 300)
+local H = math.clamp(vp0.Y - (isTouch and 100 or 160), 260, 380)
+local HEADER_H = 44
 
 -- Parent GUI to gethui/CoreGui so cutscenes & character respawn cannot destroy it
 local function getGuiParent()
@@ -842,12 +1029,12 @@ local function newPage()
         ScrollingDirection = Enum.ScrollingDirection.Y,
         Visible = false,
     }, PagesHolder)
-    mk("UIListLayout", { Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, p)
     mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, 10),
-        PaddingTop = UDim.new(0, 8),
-        PaddingBottom = UDim.new(0, 12),
+        PaddingLeft = UDim.new(0, 8),
+        PaddingRight = UDim.new(0, 8),
+        PaddingTop = UDim.new(0, 6),
+        PaddingBottom = UDim.new(0, 10),
     }, p)
     return p
 end
@@ -926,53 +1113,43 @@ end
 
 -- Modern pill toggle
 local function addToggle(parent, title, desc, key, default)
+    -- Single-line compact row (title only) to avoid text overlap on small GUI
     local row = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, desc and 52 or 40),
+        Size = UDim2.new(1, 0, 0, 36),
         BackgroundTransparency = 1,
         LayoutOrder = nextOrder(),
     }, parent)
 
     mk("TextLabel", {
-        Size = UDim2.new(1, -78, 0, 18),
-        Position = UDim2.fromOffset(2, desc and 6 or 11),
+        Size = UDim2.new(1, -54, 1, 0),
+        Position = UDim2.fromOffset(4, 0),
         BackgroundTransparency = 1,
         Text = title,
         TextColor3 = C.text,
         TextXAlignment = Enum.TextXAlignment.Left,
+        TextYAlignment = Enum.TextYAlignment.Center,
         Font = F_MED,
         TextSize = 13,
         TextTruncate = Enum.TextTruncate.AtEnd,
     }, row)
 
-    if desc then
-        mk("TextLabel", {
-            Size = UDim2.new(1, -78, 0, 14),
-            Position = UDim2.fromOffset(2, 26),
-            BackgroundTransparency = 1,
-            Text = desc,
-            TextColor3 = C.sub,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            Font = F_REG,
-            TextSize = 11,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, row)
-    end
-
     local track = mk("Frame", {
-        Size = UDim2.fromOffset(40, 22),
-        Position = UDim2.new(1, -42, 0.5, -11),
+        Size = UDim2.fromOffset(42, 24),
+        Position = UDim2.new(1, -46, 0.5, -12),
         BackgroundColor3 = default and C.accent or C.off,
         BorderSizePixel = 0,
+        ZIndex = 2,
     }, row)
-    corner(track, 13)
+    corner(track, 12)
 
     local knob = mk("Frame", {
-        Size = UDim2.fromOffset(16, 16),
+        Size = UDim2.fromOffset(18, 18),
         Position = UDim2.fromOffset(default and 21 or 3, 3),
         BackgroundColor3 = Color3.new(1, 1, 1),
         BorderSizePixel = 0,
+        ZIndex = 3,
     }, track)
-    corner(knob, 10)
+    corner(knob, 9)
 
     local function setState(on, anim)
         Config[key] = on
@@ -992,6 +1169,7 @@ local function addToggle(parent, title, desc, key, default)
         BackgroundTransparency = 1,
         Text = "",
         AutoButtonColor = false,
+        ZIndex = 4,
     }, row)
     btn.MouseButton1Click:Connect(function()
         setState(not Config[key], true)
@@ -1086,67 +1264,86 @@ end
 
 -- ========== PAGE: HUNT ==========
 do
-    local mainCard = addCard(pHunt, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, mainCard)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, mainCard)
-
-    addToggle(mainCard, "Auto Hunt", "Bật/tắt toàn bộ hệ thống", "AutoHunt", false)
-    addToggle(mainCard, "Auto Zone", "Tự động di chuyển vào zone", "AutoZone", true)
-    addToggle(mainCard, "Auto Shoot", "Tự động bắn khi có target", "AutoShoot", true)
-    addToggle(mainCard, "Prefer Best", "Ưu tiên target hiếm nhất", "PreferBest", true)
-    addToggle(mainCard, "Auto Aim", "Tự xoay camera về target", "AutoAim", true)
-    addToggle(mainCard, "Max Range", "Chỉ bắn trong tầm tối đa", "MaxRange", true)
-end
-
-do
-    local card = addCard(pHunt, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 12) }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+    -- Status card (top, clear, no overlap)
+    local statusCard = addCard(pHunt, 0)
+    mk("UIPadding", {
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+        PaddingTop = UDim.new(0, 8),
+        PaddingBottom = UDim.new(0, 8),
+    }, statusCard)
+    local statusLay = mk("UIListLayout", {
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, statusCard)
 
     mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
+        Size = UDim2.new(1, 0, 0, 14),
         BackgroundTransparency = 1,
-        Text = "Live Status",
+        Text = "STATUS",
         TextColor3 = C.sub,
         Font = F_MED,
-        TextSize = 12,
+        TextSize = 10,
         TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = nextOrder(),
-    }, card)
+        LayoutOrder = 1,
+    }, statusCard)
 
     ui.stateLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 22),
+        Size = UDim2.new(1, 0, 0, 18),
         BackgroundTransparency = 1,
         Text = "idle",
         TextColor3 = C.text,
         Font = F_BOLD,
-        TextSize = 14,
+        TextSize = 13,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = nextOrder(),
-    }, card)
+        LayoutOrder = 2,
+    }, statusCard)
 
     ui.targetLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 20),
+        Size = UDim2.new(1, 0, 0, 16),
         BackgroundTransparency = 1,
         Text = "Target: —",
         TextColor3 = C.sub,
         Font = F_REG,
-        TextSize = 12,
+        TextSize = 11,
         TextXAlignment = Enum.TextXAlignment.Left,
         TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = nextOrder(),
-    }, card)
+        LayoutOrder = 3,
+    }, statusCard)
+end
+
+do
+    local mainCard = addCard(pHunt, 0)
+    mk("UIPadding", {
+        PaddingLeft = UDim.new(0, 10),
+        PaddingRight = UDim.new(0, 10),
+        PaddingTop = UDim.new(0, 6),
+        PaddingBottom = UDim.new(0, 6),
+    }, mainCard)
+    mk("UIListLayout", {
+        Padding = UDim.new(0, 2),
+        SortOrder = Enum.SortOrder.LayoutOrder,
+    }, mainCard)
+
+    addToggle(mainCard, "Auto Hunt", nil, "AutoHunt", false)
+    addToggle(mainCard, "Auto Zone", nil, "AutoZone", true)
+    addToggle(mainCard, "Auto Shoot", nil, "AutoShoot", true)
+    addToggle(mainCard, "Prefer Best", nil, "PreferBest", true)
+    addToggle(mainCard, "Auto Aim", nil, "AutoAim", true)
+    addToggle(mainCard, "Max Range", nil, "MaxRange", true)
+    addToggle(mainCard, "Direct Shot", nil, "DirectShot", true)
 end
 
 -- ========== PAGE: FILTER ==========
+
 do
     local card = addCard(pFilter, 0)
     mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
     mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
-    addToggle(card, "Skip Special", "Bỏ qua animal special", "SkipSpecial", false)
-    addToggle(card, "Skip Unknown Tier", "Bỏ qua tier không xác định", "SkipUnknownTier", false)
+    addToggle(card, "Skip Special", nil, "SkipSpecial", false)
+    addToggle(card, "Skip Unknown Tier", nil, "SkipUnknownTier", false)
 
     mk("TextLabel", {
         Size = UDim2.new(1, 0, 0, 20),
@@ -1364,10 +1561,10 @@ do
     mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
     mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
 
-    addToggle(card, "No Animation", "Tắt cutscene & fade", "NoAnimation", true)
-    addToggle(card, "Skip Intro", "Bỏ qua intro shot", "SkipIntro", true)
-    addToggle(card, "Send Shot FX", "Gửi hiệu ứng bắn", "SendShotFx", true)
-    addToggle(card, "Auto Boost", "Tự bấm boost ở AFK station", "AutoBoost", false)
+    addToggle(card, "No Animation", nil, "NoAnimation", true)
+    addToggle(card, "Skip Intro", nil, "SkipIntro", true)
+    addToggle(card, "Send Shot FX", nil, "SendShotFx", true)
+    addToggle(card, "Auto Boost", nil, "AutoBoost", false)
 end
 
 addSlider(pSet, "Max Angle", "MaxAngle", 20, 120, 5)

@@ -1,0 +1,1549 @@
+--[[
+    SKY HUB
+    Owner: LUCAC
+    ────────────────────────────
+    • Premium Auto Hunt script
+    • Modern UI with pill toggles
+    • Smooth animations
+    • Responsive Android + PC
+    Toggle: RightShift  |  round button
+]]
+local env = (getgenv and getgenv()) or _G
+if env.CW_Unload then pcall(env.CW_Unload) end
+if _G.CW_Menu then pcall(function() _G.CW_Menu:Destroy() end) end
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local VirtualInputManager = game:GetService("VirtualInputManager")
+local GuiService = game:GetService("GuiService")
+local CollectionService = game:GetService("CollectionService")
+local LocalPlayer = Players.LocalPlayer
+local PlayerGui = LocalPlayer:WaitForChild("PlayerGui")
+
+do
+    local old = PlayerGui:FindFirstChild("CW_Toggle")
+    if old then old:Destroy() end
+end
+
+local VERSION = "v1.0"
+local Running = true
+local Conns = {}
+local function track(c) Conns[#Conns + 1] = c; return c end
+
+-- ========== CONFIG ==========
+local Config = {
+    AutoHunt = false,
+    AutoZone = true,
+    AutoShoot = true,
+    DirectShot = true,
+    PreferBest = true,
+    AutoAim = true,
+    MaxAngle = 60,
+    MaxRange = true,
+    SendShotFx = true,
+    ExtraDelay = 1,
+    SwitchAfter = 8,
+    NoAnimation = true,
+    SkipIntro = true,
+
+    SkipTiers = {},
+    SkipSpecial = false,
+    SkipUnknownTier = false,
+
+    AutoBoost = false,
+    BoostDelay = 3,
+}
+
+-- ========== MODULE LOADER ==========
+local ClientFolder = LocalPlayer:WaitForChild("PlayerScripts"):WaitForChild("Client", 10)
+local Shared = ReplicatedStorage:WaitForChild("Shared", 10)
+local Remotes = ReplicatedStorage:WaitForChild("Remotes", 10)
+
+local function safeReq(parent, name)
+    if not parent then return nil end
+    local m = parent:FindFirstChild(name, true)
+    if not m or not m:IsA("ModuleScript") then return nil end
+    local ok, r = pcall(require, m)
+    return ok and r or nil
+end
+
+local ShotCutscene_m = safeReq(ClientFolder, "ShotCutscene")
+local ScreenFade_m   = safeReq(ClientFolder, "ScreenFade")
+local CatchPopup_m   = safeReq(ClientFolder, "CatchPopup")
+local Scope_m        = safeReq(ClientFolder, "Scope")
+local Eggs_m         = safeReq(Shared, "Eggs")
+local Herd_m         = safeReq(Shared, "Herd")
+local GunVisuals_m   = safeReq(Shared, "GunVisuals")
+local ScopeReach_m   = safeReq(Shared, "ScopeReach")
+
+local HerdShoot = Remotes and Remotes:FindFirstChild("HerdShoot")
+local HerdKill  = Remotes and Remotes:FindFirstChild("HerdKill")
+local ShotFx    = Remotes and Remotes:FindFirstChild("ShotFx")
+local ScopeUse  = Remotes and Remotes:FindFirstChild("ScopeUse")
+local ScopeCfg  = GunVisuals_m and GunVisuals_m.Scope
+local ZoneCfg   = ScopeCfg and ScopeCfg.Zone
+
+local missing = {}
+local TOTAL_MODULES = 9
+for name, mod in { ShotCutscene = ShotCutscene_m, ScreenFade = ScreenFade_m, Scope = Scope_m,
+                   Eggs = Eggs_m, Herd = Herd_m, ScopeReach = ScopeReach_m,
+                   HerdShoot = HerdShoot, HerdKill = HerdKill, ScopeUse = ScopeUse } do
+    if not mod then table.insert(missing, name) end
+end
+if #missing > 0 then warn("[CW] Not found: " .. table.concat(missing, ", ")) end
+
+-- ========== HOOKS ==========
+local Orig = env.CW_Orig or {}
+env.CW_Orig = Orig
+local Hooks = {}
+
+local function hook(tbl, key, id, makeWrapper)
+    if type(tbl) ~= "table" then return end
+    if Orig[id] == nil then Orig[id] = tbl[key] end
+    local orig = Orig[id]
+    if type(orig) ~= "function" then return end
+    tbl[key] = makeWrapper(orig)
+    Hooks[#Hooks + 1] = { tbl = tbl, key = key, id = id }
+end
+
+hook(ShotCutscene_m, "play", "ShotCutscene.play", function(orig)
+    return function(t, ...)
+        if Config.NoAnimation then
+            if type(t) == "table" and typeof(t.model) == "Instance" then
+                task.defer(function() pcall(function() t.model:Destroy() end) end)
+            end
+            return
+        end
+        return orig(t, ...)
+    end
+end)
+
+hook(ShotCutscene_m, "intro", "ShotCutscene.intro", function(orig)
+    return function(...)
+        if Config.NoAnimation and Config.SkipIntro then return end
+        return orig(...)
+    end
+end)
+
+for _, name in { "toBlack", "clear" } do
+    if ScreenFade_m then
+        hook(ScreenFade_m, name, "ScreenFade." .. name, function(orig)
+            return function(...)
+                if Config.NoAnimation then return end
+                return orig(...)
+            end
+        end)
+    end
+end
+
+hook(CatchPopup_m, "show", "CatchPopup.show", function(orig)
+    return function(...)
+        if Config.NoAnimation then return end
+        return orig(...)
+    end
+end)
+
+if Scope_m and type(Scope_m.enter) == "function" then
+    hook(Scope_m, "enter", "Scope.enter", function(orig)
+        return function(...)
+            if Config.NoAnimation then return end
+            return orig(...)
+        end
+    end)
+end
+
+local function applyZoneTiming(on)
+    if not ZoneCfg then return end
+    if on then
+        ZoneCfg.EnterTime = 0
+        ZoneCfg.ExitTime = 0
+    else
+        -- restore if needed (kept simple)
+    end
+end
+
+-- ========== STATS ==========
+local Stats = {
+    kills = 0,
+    last = "",
+    byTier = {},
+    history = {},
+    state = "idle",
+    target = nil,
+    targetTier = "?",
+    onKill = nil,
+}
+
+-- ========== ANIMAL HELPERS ==========
+local special, weightOf, tierCache, scoreCache = {}, {}, {}, {}
+
+if Eggs_m then
+    if Eggs_m.Special then
+        for k in Eggs_m.Special do special[k] = true end
+    end
+    if Eggs_m.Weight then
+        for k, v in Eggs_m.Weight do weightOf[k] = v end
+    end
+end
+
+local function animalTierOf(name)
+    if tierCache[name] then return tierCache[name] end
+    local t = "?"
+    if Eggs_m and Eggs_m.Tier then
+        t = Eggs_m.Tier[name] or "?"
+    end
+    tierCache[name] = t
+    return t
+end
+
+local function animalScore(name)
+    if scoreCache[name] then return scoreCache[name] end
+    local tier = 0
+    if Eggs_m and Eggs_m.TierRank then
+        tier = Eggs_m.TierRank[animalTierOf(name)] or 0
+    end
+    local sp = special[name] and 1 or 0
+    local w  = weightOf[name]
+    if not w or w <= 0 then w = 0.001 end
+    local rarity = math.min(1 / w, 900000)
+    local s = sp * 1e9 + tier * 1e6 + rarity
+    scoreCache[name] = s
+    return s
+end
+
+if HerdKill then
+    track(HerdKill.OnClientEvent:Connect(function(_, killer, name, scale, mutation)
+        if killer == LocalPlayer.UserId then
+            local nm = tostring(name)
+            local tier = animalTierOf(nm)
+            Stats.kills += 1
+            Stats.last = nm .. (type(scale) == "number" and (" x" .. scale) or "")
+                .. (type(mutation) == "string" and (" " .. mutation) or "")
+            Stats.byTier[tier] = (Stats.byTier[tier] or 0) + 1
+            local entry = {
+                name = nm, tier = tier, special = special[nm] == true,
+                scale = type(scale) == "number" and scale or nil,
+                mutation = type(mutation) == "string" and mutation or nil,
+                t = os.clock(),
+            }
+            table.insert(Stats.history, 1, entry)
+            if #Stats.history > 20 then table.remove(Stats.history) end
+            if Stats.onKill then pcall(Stats.onKill, entry) end
+        end
+    end))
+end
+
+local tierList = {}
+do
+    local seen = {}
+    local function addTier(name, rank)
+        if type(name) ~= "string" or seen[name] then return end
+        seen[name] = true
+        tierList[#tierList + 1] = { name = name, rank = rank or 0 }
+    end
+    if Eggs_m and Eggs_m.TierRank then
+        for name, rank in Eggs_m.TierRank do
+            if type(name) == "string" and type(rank) == "number" then
+                addTier(name, rank)
+            end
+        end
+    end
+    table.sort(tierList, function(a, b)
+        if a.rank ~= b.rank then return a.rank > b.rank end
+        return a.name < b.name
+    end)
+end
+
+local function passesFilter(name)
+    local tier = animalTierOf(name)
+    if tier == "?" and Config.SkipUnknownTier then return false end
+    if Config.SkipTiers[tier] then return false end
+    if Config.SkipSpecial and special[name] then return false end
+    return true
+end
+
+local function allTiersSkipped()
+    if #tierList == 0 then return false end
+    for _, t in tierList do
+        if not Config.SkipTiers[t.name] then return false end
+    end
+    return true
+end
+
+-- ========== ZONE / SHOOT LOGIC (kept from v6.1) ==========
+local shotCooldown = (Herd_m and tonumber(Herd_m.ShotCooldown)) or 0.3
+local RETRY = 1.2
+local shotAt = {}
+
+local function zoneHeight() return (ZoneCfg and ZoneCfg.Height) or 20 end
+
+local function zoneUnder(pos)
+    for _, z in CollectionService:GetTagged("ScopeZone") do
+        if z:IsA("BasePart") and z:IsDescendantOf(workspace) then
+            local p = z.CFrame:PointToObjectSpace(pos)
+            local h = z.Size / 2
+            if math.abs(p.X) <= h.X and math.abs(p.Z) <= h.Z and p.Y >= -h.Y and p.Y <= h.Y + zoneHeight() then
+                return z
+            end
+        end
+    end
+    return nil
+end
+
+local function zoneFacing(z)
+    local f = z:GetAttribute("ScopeFacing")
+    if typeof(f) ~= "Vector3" then f = z.CFrame.LookVector end
+    f = Vector3.new(f.X, 0, f.Z)
+    return f.Magnitude > 0.001 and f.Unit or Vector3.new(0, 0, 1)
+end
+
+local function zoneTop(z) return (z.CFrame * CFrame.new(0, z.Size.Y / 2, 0)).Position end
+
+local function canShootZ(z)
+    if not ScopeReach_m then return true end
+    local ok, r = pcall(function()
+        return ScopeReach_m.canShoot(ScopeReach_m.zoomOf(LocalPlayer), z)
+    end)
+    return ok and r
+end
+
+local function edgeZ()
+    if not ScopeReach_m then return nil end
+    local ok, e = pcall(function() return ScopeReach_m.edge(ScopeReach_m.zoomOf(LocalPlayer)) end)
+    return ok and e or nil
+end
+
+local function zoneList()
+    local out = {}
+    for _, z in CollectionService:GetTagged("ScopeZone") do
+        if z:IsA("BasePart") and z:IsDescendantOf(workspace) then table.insert(out, z) end
+    end
+    local edge = edgeZ()
+    local info = {}
+    for _, z in out do
+        info[z] = { reach = canShootZ(z.Position.Z), d = edge and math.abs(z.Position.Z - edge) or z.Position.Z }
+    end
+    table.sort(out, function(a, b)
+        local ia, ib = info[a], info[b]
+        if ia.reach ~= ib.reach then return ia.reach end
+        if ia.d ~= ib.d then return ia.d < ib.d end
+        return a.Position.X < b.Position.X
+    end)
+    return out
+end
+
+local function getChar()
+    local c = LocalPlayer.Character
+    local hum = c and c:FindFirstChildOfClass("Humanoid")
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    if hum and hrp and hum.Health > 0 then return c, hum, hrp end
+    return nil
+end
+
+local function currentFacing()
+    local _, _, hrp = getChar()
+    local z = hrp and zoneUnder(hrp.Position)
+    if z then return zoneFacing(z) end
+    local cam = workspace.CurrentCamera
+    local l = cam and cam.CFrame.LookVector or Vector3.new(0, 0, 1)
+    l = Vector3.new(l.X, 0, l.Z)
+    return l.Magnitude > 0.001 and l.Unit or Vector3.new(0, 0, 1)
+end
+
+local function isAnimal(n)
+    return type(n) == "string" and n ~= "" and n ~= "HumanoidRootPart"
+end
+
+local function targetPos(model)
+    if not model then return nil end
+    local ok, pv = pcall(function() return model:GetPivot() end)
+    if ok and pv then return pv.Position end
+    local hrp = model:FindFirstChild("HumanoidRootPart") or model.PrimaryPart
+    return hrp and hrp.Position
+end
+
+local function findTargets(inZone)
+    local list = {}
+    local cam = workspace.CurrentCamera
+    local camPos = cam and cam.CFrame.Position or Vector3.zero
+    local facing = currentFacing()
+
+    for _, m in workspace:GetChildren() do
+        if m:IsA("Model") and isAnimal(m.Name) and passesFilter(m.Name) then
+            local pos = targetPos(m)
+            if pos then
+                local inZ = zoneUnder(pos)
+                if not inZone or inZ == inZone then
+                    local dir = (pos - camPos)
+                    local dist = dir.Magnitude
+                    if dist > 1 then
+                        local flat = Vector3.new(dir.X, 0, dir.Z)
+                        local ang = 180
+                        if flat.Magnitude > 0.01 then
+                            ang = math.deg(math.acos(math.clamp(flat.Unit:Dot(facing), -1, 1)))
+                        end
+                        if ang <= Config.MaxAngle then
+                            list[#list + 1] = {
+                                model = m,
+                                name = m.Name,
+                                pos = pos,
+                                score = animalScore(m.Name),
+                                dist = dist,
+                                ang = ang,
+                            }
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    table.sort(list, function(a, b)
+        if Config.PreferBest then
+            if a.score ~= b.score then return a.score > b.score end
+        end
+        return a.dist < b.dist
+    end)
+    return list
+end
+
+local function shootAt(pos, name)
+    if not HerdShoot then return false end
+    local now = os.clock()
+    if shotAt[name] and now - shotAt[name] < shotCooldown then return false end
+    shotAt[name] = now
+
+    local cam = workspace.CurrentCamera
+    if not cam then return false end
+
+    if Config.AutoAim then
+        cam.CFrame = CFrame.lookAt(cam.CFrame.Position, pos)
+    end
+
+    local ok = pcall(function()
+        HerdShoot:FireServer(pos, name)
+    end)
+    if Config.SendShotFx and ShotFx then
+        pcall(function() ShotFx:FireServer(pos) end)
+    end
+    return ok
+end
+
+local function switchZone(cur)
+    local zones = zoneList()
+    if #zones == 0 then return end
+    local idx = 1
+    for i, z in zones do
+        if z == cur then idx = i + 1; break end
+    end
+    if idx > #zones then idx = 1 end
+    local target = zones[idx]
+    local c, hum, hrp = getChar()
+    if not hrp then return end
+    local top = zoneTop(target)
+    hrp.CFrame = CFrame.lookAt(top + Vector3.new(0, 3, 0), top + zoneFacing(target) * 10)
+end
+
+-- AFK Boost
+local function tryBoost()
+    if not Config.AutoBoost then return end
+    local gui = PlayerGui:FindFirstChild("AfkStation")
+    if not gui then return end
+    local btn = gui:FindFirstChild("Tap", true)
+    if btn and btn:IsA("GuiButton") and btn.Visible and btn.AbsoluteSize.X > 0 then
+        pcall(function()
+            VirtualInputManager:SendMouseButtonEvent(
+                btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
+                btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
+                0, true, game, 1
+            )
+            task.wait(0.05)
+            VirtualInputManager:SendMouseButtonEvent(
+                btn.AbsolutePosition.X + btn.AbsoluteSize.X / 2,
+                btn.AbsolutePosition.Y + btn.AbsoluteSize.Y / 2,
+                0, false, game, 1
+            )
+        end)
+    end
+end
+
+-- Main hunt loop
+local noTargetSince = nil
+local lastBoost = 0
+
+local function huntStep()
+    if not Config.AutoHunt then
+        Stats.state = "paused"
+        Stats.target = nil
+        return
+    end
+
+    local c, hum, hrp = getChar()
+    if not hrp then
+        Stats.state = "no character"
+        return
+    end
+
+    -- gun check (simple)
+    local tool = c:FindFirstChildOfClass("Tool")
+    if not tool then
+        Stats.state = "no gun (EQUIP A GUN)"
+        return
+    end
+
+    local inZone = zoneUnder(hrp.Position)
+    if Config.AutoZone and not inZone then
+        Stats.state = "moving to zone"
+        switchZone(nil)
+        task.wait(0.6)
+        return
+    end
+
+    local targets = findTargets(inZone)
+    if #targets == 0 then
+        Stats.state = "no target"
+        Stats.target = nil
+        if not noTargetSince then noTargetSince = os.clock() end
+        if os.clock() - noTargetSince >= Config.SwitchAfter then
+            noTargetSince = nil
+            switchZone(inZone)
+        end
+        return
+    end
+
+    noTargetSince = nil
+    local best = targets[1]
+    Stats.target = best.name
+    Stats.targetTier = animalTierOf(best.name)
+    Stats.state = "hunting " .. best.name
+
+    if Config.AutoShoot then
+        local delay = (Config.ExtraDelay or 0) * 0.05
+        if delay > 0 then task.wait(delay) end
+        shootAt(best.pos, best.name)
+    end
+end
+
+task.spawn(function()
+    local lastWarn = 0
+    while Running do
+        task.wait(0.35)
+        local ok, err = pcall(huntStep)
+        if not ok and os.clock() - lastWarn > 5 then
+            lastWarn = os.clock()
+            warn("[CW] huntStep: " .. tostring(err))
+        end
+    end
+end)
+
+task.spawn(function()
+    while Running do
+        if Config.AutoBoost then
+            pcall(tryBoost)
+        end
+        task.wait(math.max(0.4, (Config.BoostDelay or 3) * 0.12))
+    end
+end)
+
+-- =====================================================================
+-- ========================== UI  v6.5 ULTRA ===========================
+-- =====================================================================
+
+local C = {
+    bg      = Color3.fromRGB(12, 14, 20),
+    panel   = Color3.fromRGB(18, 21, 30),
+    card    = Color3.fromRGB(24, 28, 40),
+    cardHi  = Color3.fromRGB(32, 38, 54),
+    stroke  = Color3.fromRGB(42, 48, 68),
+    text    = Color3.fromRGB(240, 243, 252),
+    sub     = Color3.fromRGB(130, 140, 165),
+    accent  = Color3.fromRGB(88, 166, 255),      -- soft blue
+    accent2 = Color3.fromRGB(140, 100, 255),     -- purple
+    good    = Color3.fromRGB(52, 211, 153),
+    bad     = Color3.fromRGB(248, 113, 113),
+    warn    = Color3.fromRGB(251, 191, 36),
+    off     = Color3.fromRGB(55, 62, 85),
+}
+
+local F_REG  = Enum.Font.Gotham
+local F_MED  = Enum.Font.GothamMedium
+local F_BOLD = Enum.Font.GothamBold
+
+local function mk(class, props, parent)
+    local i = Instance.new(class)
+    for k, v in pairs(props) do i[k] = v end
+    if parent then i.Parent = parent end
+    return i
+end
+
+local function corner(o, r)
+    return mk("UICorner", { CornerRadius = UDim.new(0, r or 10) }, o)
+end
+
+local function stroke(o, col, th)
+    return mk("UIStroke", { Color = col or C.stroke, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
+end
+
+local function tw(o, props, t, style, dir)
+    local info = TweenInfo.new(t or 0.2, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
+    local tr = TweenService:Create(o, info, props)
+    tr:Play()
+    return tr
+end
+
+local order = 0
+local function nextOrder()
+    order += 1
+    return order
+end
+
+-- tier colors
+local tierPalette = {
+    Color3.fromRGB(255, 95, 160),
+    Color3.fromRGB(255, 175, 55),
+    Color3.fromRGB(170, 110, 255),
+    Color3.fromRGB(80, 170, 255),
+    Color3.fromRGB(55, 220, 160),
+    Color3.fromRGB(145, 155, 175),
+}
+local tierColorMap = {}
+do
+    local n = #tierList
+    for i, t in ipairs(tierList) do
+        local idx = n <= 1 and 1 or (math.floor((i - 1) / math.max(n - 1, 1) * (#tierPalette - 1) + 0.5) + 1)
+        tierColorMap[t.name] = tierPalette[idx]
+    end
+end
+local UNKNOWN_COLOR = Color3.fromRGB(110, 120, 145)
+local function tierColor(name)
+    return tierColorMap[name] or UNKNOWN_COLOR
+end
+
+local function fmtTime(s)
+    s = math.max(0, math.floor(s))
+    local h, m, sec = s // 3600, (s % 3600) // 60, s % 60
+    if h > 0 then return string.format("%d:%02d:%02d", h, m, sec) end
+    return string.format("%02d:%02d", m, sec)
+end
+
+local function fmtAgo(s)
+    s = math.floor(s)
+    if s < 5 then return "just now" end
+    if s < 60 then return s .. "s ago" end
+    if s < 3600 then return (s // 60) .. "m ago" end
+    return (s // 3600) .. "h ago"
+end
+
+-- ---------- Root ----------
+local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local cam0 = workspace.CurrentCamera
+local vp0 = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
+local W = math.clamp(vp0.X - 20, 300, isTouch and 360 or 400)
+local H = math.clamp(vp0.Y - (isTouch and 40 or 100), 340, 540)
+local HEADER_H = 56
+
+local Gui = mk("ScreenGui", {
+    Name = "CW_Menu",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 999,
+}, PlayerGui)
+_G.CW_Menu = Gui
+
+local ToggleGui = mk("ScreenGui", {
+    Name = "CW_Toggle",
+    ResetOnSpawn = false,
+    IgnoreGuiInset = true,
+    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+    DisplayOrder = 1000,
+}, PlayerGui)
+
+local Main = mk("CanvasGroup", {
+    Name = "Main",
+    AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0.5, -H / 2),
+    Size = UDim2.fromOffset(W, H),
+    BackgroundColor3 = C.bg,
+    BorderSizePixel = 0,
+    GroupTransparency = 1,
+}, Gui)
+corner(Main, 18)
+stroke(Main, C.stroke, 1.4)
+local MainScale = mk("UIScale", { Scale = 0.94 }, Main)
+
+-- ---------- Toast ----------
+local Toast = mk("TextLabel", {
+    AnchorPoint = Vector2.new(0.5, 0),
+    Position = UDim2.new(0.5, 0, 0, -70),
+    Size = UDim2.fromOffset(0, 36),
+    AutomaticSize = Enum.AutomaticSize.X,
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0,
+    Text = "",
+    TextColor3 = C.text,
+    Font = F_MED,
+    TextSize = 13,
+    Visible = false,
+    ZIndex = 60,
+}, ToggleGui)
+corner(Toast, 18)
+stroke(Toast, C.accent, 1.2)
+mk("UIPadding", { PaddingLeft = UDim.new(0, 18), PaddingRight = UDim.new(0, 18) }, Toast)
+
+local toastId = 0
+local function notify(msg)
+    toastId += 1
+    local id = toastId
+    Toast.Text = msg
+    if not Toast.Visible then Toast.Position = UDim2.new(0.5, 0, 0, -70) end
+    Toast.Visible = true
+    tw(Toast, { Position = UDim2.new(0.5, 0, 0, 20) }, 0.35, Enum.EasingStyle.Back)
+    task.delay(2.0, function()
+        if id ~= toastId then return end
+        tw(Toast, { Position = UDim2.new(0.5, 0, 0, -70) }, 0.28)
+        task.delay(0.3, function() if id == toastId then Toast.Visible = false end end)
+    end)
+end
+
+-- ---------- Header ----------
+local Header = mk("Frame", {
+    Size = UDim2.new(1, 0, 0, HEADER_H),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0,
+}, Main)
+
+-- Accent line under header
+mk("Frame", {
+    Size = UDim2.new(1, 0, 0, 2),
+    Position = UDim2.new(0, 0, 1, -2),
+    BackgroundColor3 = C.accent,
+    BorderSizePixel = 0,
+    BackgroundTransparency = 0.55,
+}, Header)
+
+local StatusDot = mk("Frame", {
+    Size = UDim2.fromOffset(11, 11),
+    Position = UDim2.fromOffset(18, 22),
+    BackgroundColor3 = C.off,
+    BorderSizePixel = 0,
+    ZIndex = 3,
+}, Header)
+corner(StatusDot, 6)
+stroke(StatusDot, C.panel, 2)
+
+mk("TextLabel", {
+    Size = UDim2.new(1, -140, 0, 20),
+    Position = UDim2.fromOffset(38, 10),
+    BackgroundTransparency = 1,
+    Text = "SKY HUB",
+    TextColor3 = C.text,
+    TextXAlignment = Enum.TextXAlignment.Left,
+    Font = F_BOLD,
+    TextSize = 16,
+}, Header)
+
+local VerTag = mk("TextLabel", {
+    Size = UDim2.fromOffset(90, 14),
+    Position = UDim2.fromOffset(38, 30),
+    BackgroundTransparency = 1,
+    Text = VERSION .. "  •  LUCAC",
+    TextSize = 11,
+    Font = F_MED,
+    TextColor3 = C.accent,
+    TextXAlignment = Enum.TextXAlignment.Left,
+}, Header)
+
+local function headerBtn(txt, x, col)
+    local b = mk("TextButton", {
+        Size = UDim2.fromOffset(32, 32),
+        Position = UDim2.new(1, x, 0.5, -16),
+        BackgroundColor3 = col or C.card,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = txt,
+        TextColor3 = C.text,
+        Font = F_BOLD,
+        TextSize = 16,
+    }, Header)
+    corner(b, 10)
+    stroke(b, C.stroke, 1)
+    b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = C.cardHi }, 0.12) end)
+    b.MouseLeave:Connect(function() tw(b, { BackgroundColor3 = col or C.card }, 0.12) end)
+    return b
+end
+
+local CloseBtn = headerBtn("×", -44, C.card)
+local MinBtn   = headerBtn("–", -82, C.card)
+
+-- ---------- Tabs ----------
+local TAB_Y, TAB_H = HEADER_H, 40
+local TabBar = mk("Frame", {
+    Position = UDim2.fromOffset(0, TAB_Y),
+    Size = UDim2.new(1, 0, 0, TAB_H),
+    BackgroundColor3 = C.panel,
+    BorderSizePixel = 0,
+}, Main)
+
+local Indicator = mk("Frame", {
+    Size = UDim2.new(0.25, -16, 0, 3),
+    Position = UDim2.new(0, 8, 1, -3),
+    BackgroundColor3 = C.accent,
+    BorderSizePixel = 0,
+}, TabBar)
+corner(Indicator, 2)
+
+local PagesHolder = mk("Frame", {
+    Position = UDim2.fromOffset(0, TAB_Y + TAB_H),
+    Size = UDim2.new(1, 0, 1, -(TAB_Y + TAB_H)),
+    BackgroundTransparency = 1,
+    ClipsDescendants = true,
+}, Main)
+
+local function newPage()
+    local p = mk("ScrollingFrame", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        BorderSizePixel = 0,
+        CanvasSize = UDim2.new(),
+        AutomaticCanvasSize = Enum.AutomaticSize.Y,
+        ScrollBarThickness = 3,
+        ScrollBarImageColor3 = C.stroke,
+        ScrollingDirection = Enum.ScrollingDirection.Y,
+        Visible = false,
+    }, PagesHolder)
+    mk("UIListLayout", { Padding = UDim.new(0, 10), SortOrder = Enum.SortOrder.LayoutOrder }, p)
+    mk("UIPadding", {
+        PaddingLeft = UDim.new(0, 14),
+        PaddingRight = UDim.new(0, 14),
+        PaddingTop = UDim.new(0, 12),
+        PaddingBottom = UDim.new(0, 18),
+    }, p)
+    return p
+end
+
+local pHunt, pFilter, pInfo, pSet = newPage(), newPage(), newPage(), newPage()
+local pages = { pHunt, pFilter, pInfo, pSet }
+local tabNames = { "Hunt", "Filter", "Info", "Settings" }
+local tabBtns = {}
+local curTab = 0
+
+local function selectTab(i, instant)
+    if i == curTab then return end
+    curTab = i
+    for k, pg in ipairs(pages) do
+        local on = (k == i)
+        if on then
+            pg.Visible = true
+            if not instant then
+                pg.Position = UDim2.fromOffset(0, 14)
+                tw(pg, { Position = UDim2.fromOffset(0, 0) }, 0.28, Enum.EasingStyle.Quint)
+            else
+                pg.Position = UDim2.fromOffset(0, 0)
+            end
+        else
+            pg.Visible = false
+        end
+        tw(tabBtns[k], { TextColor3 = on and C.text or C.sub }, 0.15)
+    end
+    local target = UDim2.new((i - 1) * 0.25, 8, 1, -3)
+    if instant then
+        Indicator.Position = target
+    else
+        tw(Indicator, { Position = target }, 0.3, Enum.EasingStyle.Quint)
+    end
+end
+
+for i, name in ipairs(tabNames) do
+    local b = mk("TextButton", {
+        Size = UDim2.new(0.25, 0, 1, 0),
+        Position = UDim2.new((i - 1) * 0.25, 0, 0, 0),
+        BackgroundTransparency = 1,
+        Text = name,
+        TextColor3 = C.sub,
+        Font = F_MED,
+        TextSize = 13,
+        AutoButtonColor = false,
+    }, TabBar)
+    tabBtns[i] = b
+    b.MouseButton1Click:Connect(function() selectTab(i) end)
+end
+
+-- ---------- Helpers for controls ----------
+local ui = {}
+
+local function pressFx(btn)
+    btn.MouseButton1Down:Connect(function()
+        tw(btn, { Size = btn.Size - UDim2.fromOffset(2, 2) }, 0.08)
+    end)
+    btn.MouseButton1Up:Connect(function()
+        tw(btn, { Size = btn.Size + UDim2.fromOffset(2, 2) }, 0.12)
+    end)
+end
+
+local function addCard(parent, height)
+    local card = mk("Frame", {
+        Size = UDim2.new(1, 0, 0, height or 0),
+        AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
+        BackgroundColor3 = C.card,
+        BorderSizePixel = 0,
+        LayoutOrder = nextOrder(),
+    }, parent)
+    corner(card, 14)
+    stroke(card, C.stroke, 1)
+    return card
+end
+
+-- Modern pill toggle
+local function addToggle(parent, title, desc, key, default)
+    local row = mk("Frame", {
+        Size = UDim2.new(1, 0, 0, desc and 58 or 46),
+        BackgroundTransparency = 1,
+        LayoutOrder = nextOrder(),
+    }, parent)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, -70, 0, 18),
+        Position = UDim2.fromOffset(0, desc and 8 or 14),
+        BackgroundTransparency = 1,
+        Text = title,
+        TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Font = F_MED,
+        TextSize = 13,
+    }, row)
+
+    if desc then
+        mk("TextLabel", {
+            Size = UDim2.new(1, -70, 0, 14),
+            Position = UDim2.fromOffset(0, 28),
+            BackgroundTransparency = 1,
+            Text = desc,
+            TextColor3 = C.sub,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            Font = F_REG,
+            TextSize = 11,
+        }, row)
+    end
+
+    local track = mk("Frame", {
+        Size = UDim2.fromOffset(46, 26),
+        Position = UDim2.new(1, -46, 0.5, -13),
+        BackgroundColor3 = default and C.accent or C.off,
+        BorderSizePixel = 0,
+    }, row)
+    corner(track, 13)
+
+    local knob = mk("Frame", {
+        Size = UDim2.fromOffset(20, 20),
+        Position = UDim2.fromOffset(default and 23 or 3, 3),
+        BackgroundColor3 = Color3.new(1, 1, 1),
+        BorderSizePixel = 0,
+    }, track)
+    corner(knob, 10)
+
+    local function setState(on, anim)
+        Config[key] = on
+        local col = on and C.accent or C.off
+        local pos = on and UDim2.fromOffset(23, 3) or UDim2.fromOffset(3, 3)
+        if anim then
+            tw(track, { BackgroundColor3 = col }, 0.18)
+            tw(knob, { Position = pos }, 0.2, Enum.EasingStyle.Back)
+        else
+            track.BackgroundColor3 = col
+            knob.Position = pos
+        end
+    end
+
+    local btn = mk("TextButton", {
+        Size = UDim2.fromScale(1, 1),
+        BackgroundTransparency = 1,
+        Text = "",
+        AutoButtonColor = false,
+    }, row)
+    btn.MouseButton1Click:Connect(function()
+        setState(not Config[key], true)
+    end)
+
+    setState(default or false, false)
+    return setState
+end
+
+local function addSlider(parent, title, key, minV, maxV, step)
+    local card = addCard(parent, 70)
+    mk("UIPadding", {
+        PaddingLeft = UDim.new(0, 14),
+        PaddingRight = UDim.new(0, 14),
+        PaddingTop = UDim.new(0, 10),
+    }, card)
+
+    local label = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 16),
+        BackgroundTransparency = 1,
+        Text = title .. ": " .. tostring(Config[key]),
+        TextColor3 = C.text,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        Font = F_MED,
+        TextSize = 13,
+    }, card)
+
+    local barBg = mk("Frame", {
+        Size = UDim2.new(1, 0, 0, 8),
+        Position = UDim2.fromOffset(0, 38),
+        BackgroundColor3 = C.off,
+        BorderSizePixel = 0,
+    }, card)
+    corner(barBg, 4)
+
+    local fill = mk("Frame", {
+        Size = UDim2.new((Config[key] - minV) / (maxV - minV), 0, 1, 0),
+        BackgroundColor3 = C.accent,
+        BorderSizePixel = 0,
+    }, barBg)
+    corner(fill, 4)
+
+    local dragging = false
+    local function update(x)
+        local rel = math.clamp((x - barBg.AbsolutePosition.X) / barBg.AbsoluteSize.X, 0, 1)
+        local val = minV + rel * (maxV - minV)
+        if step then val = math.floor(val / step + 0.5) * step end
+        Config[key] = val
+        fill.Size = UDim2.new(rel, 0, 1, 0)
+        label.Text = title .. ": " .. tostring(val)
+    end
+
+    barBg.InputBegan:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = true
+            update(inp.Position.X)
+        end
+    end)
+    track(UserInputService.InputChanged:Connect(function(inp)
+        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
+            update(inp.Position.X)
+        end
+    end))
+    track(UserInputService.InputEnded:Connect(function(inp)
+        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
+            dragging = false
+        end
+    end))
+end
+
+local function addButton(parent, text, cb, color)
+    local b = mk("TextButton", {
+        Size = UDim2.new(1, 0, 0, 42),
+        BackgroundColor3 = color or C.card,
+        BorderSizePixel = 0,
+        AutoButtonColor = false,
+        Text = text,
+        TextColor3 = C.text,
+        Font = F_MED,
+        TextSize = 14,
+        LayoutOrder = nextOrder(),
+    }, parent)
+    corner(b, 12)
+    stroke(b, C.stroke, 1)
+    pressFx(b)
+    b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = (color or C.card):Lerp(Color3.new(1,1,1), 0.08) }, 0.12) end)
+    b.MouseLeave:Connect(function() tw(b, { BackgroundColor3 = color or C.card }, 0.12) end)
+    b.MouseButton1Click:Connect(cb)
+    return b
+end
+
+-- ========== PAGE: HUNT ==========
+do
+    local mainCard = addCard(pHunt, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, mainCard)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, mainCard)
+
+    addToggle(mainCard, "Auto Hunt", "Bật/tắt toàn bộ hệ thống", "AutoHunt", false)
+    addToggle(mainCard, "Auto Zone", "Tự động di chuyển vào zone", "AutoZone", true)
+    addToggle(mainCard, "Auto Shoot", "Tự động bắn khi có target", "AutoShoot", true)
+    addToggle(mainCard, "Prefer Best", "Ưu tiên target hiếm nhất", "PreferBest", true)
+    addToggle(mainCard, "Auto Aim", "Tự xoay camera về target", "AutoAim", true)
+    addToggle(mainCard, "Max Range", "Chỉ bắn trong tầm tối đa", "MaxRange", true)
+end
+
+do
+    local card = addCard(pHunt, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 12) }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = "Live Status",
+        TextColor3 = C.sub,
+        Font = F_MED,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.stateLbl = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 20),
+        BackgroundTransparency = 1,
+        Text = "idle",
+        TextColor3 = C.text,
+        Font = F_BOLD,
+        TextSize = 14,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.targetLbl = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = "Target: —",
+        TextColor3 = C.sub,
+        Font = F_REG,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+end
+
+-- ========== PAGE: FILTER ==========
+do
+    local card = addCard(pFilter, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+
+    addToggle(card, "Skip Special", "Bỏ qua animal special", "SkipSpecial", false)
+    addToggle(card, "Skip Unknown Tier", "Bỏ qua tier không xác định", "SkipUnknownTier", false)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 20),
+        BackgroundTransparency = 1,
+        Text = "Skip Tiers",
+        TextColor3 = C.sub,
+        Font = F_MED,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    for _, t in ipairs(tierList) do
+        local row = mk("Frame", {
+            Size = UDim2.new(1, 0, 0, 36),
+            BackgroundTransparency = 1,
+            LayoutOrder = nextOrder(),
+        }, card)
+
+        local dot = mk("Frame", {
+            Size = UDim2.fromOffset(10, 10),
+            Position = UDim2.fromOffset(0, 13),
+            BackgroundColor3 = tierColor(t.name),
+            BorderSizePixel = 0,
+        }, row)
+        corner(dot, 5)
+
+        mk("TextLabel", {
+            Size = UDim2.new(1, -70, 1, 0),
+            Position = UDim2.fromOffset(18, 0),
+            BackgroundTransparency = 1,
+            Text = t.name,
+            TextColor3 = C.text,
+            Font = F_MED,
+            TextSize = 13,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextYAlignment = Enum.TextYAlignment.Center,
+        }, row)
+
+        local track = mk("Frame", {
+            Size = UDim2.fromOffset(42, 24),
+            Position = UDim2.new(1, -42, 0.5, -12),
+            BackgroundColor3 = C.off,
+            BorderSizePixel = 0,
+        }, row)
+        corner(track, 12)
+
+        local knob = mk("Frame", {
+            Size = UDim2.fromOffset(18, 18),
+            Position = UDim2.fromOffset(3, 3),
+            BackgroundColor3 = Color3.new(1, 1, 1),
+            BorderSizePixel = 0,
+        }, track)
+        corner(knob, 9)
+
+        local function setSkip(on)
+            Config.SkipTiers[t.name] = on or nil
+            local col = on and C.bad or C.off
+            local pos = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
+            tw(track, { BackgroundColor3 = col }, 0.15)
+            tw(knob, { Position = pos }, 0.18, Enum.EasingStyle.Back)
+        end
+
+        local btn = mk("TextButton", {
+            Size = UDim2.fromScale(1, 1),
+            BackgroundTransparency = 1,
+            Text = "",
+            AutoButtonColor = false,
+        }, row)
+        btn.MouseButton1Click:Connect(function()
+            setSkip(not Config.SkipTiers[t.name])
+        end)
+    end
+end
+
+-- ========== PAGE: INFO ==========
+do
+    local card = addCard(pInfo, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+
+    ui.killsLbl = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 22),
+        BackgroundTransparency = 1,
+        Text = "Catches: 0",
+        TextColor3 = C.text,
+        Font = F_BOLD,
+        TextSize = 15,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.lastLbl = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = "Last: —",
+        TextColor3 = C.sub,
+        Font = F_REG,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = "By Rarity",
+        TextColor3 = C.sub,
+        Font = F_MED,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.rarWrap = mk("Frame", {
+        Size = UDim2.new(1, 0, 0, 0),
+        AutomaticSize = Enum.AutomaticSize.Y,
+        BackgroundTransparency = 1,
+        LayoutOrder = nextOrder(),
+    }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal, Wraps = true }, ui.rarWrap)
+end
+
+do
+    local card = addCard(pInfo, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+
+    mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 18),
+        BackgroundTransparency = 1,
+        Text = "Recent Catches",
+        TextColor3 = C.sub,
+        Font = F_MED,
+        TextSize = 12,
+        TextXAlignment = Enum.TextXAlignment.Left,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.histEmpty = mk("TextLabel", {
+        Size = UDim2.new(1, 0, 0, 20),
+        BackgroundTransparency = 1,
+        Text = "No catches yet",
+        TextColor3 = C.sub,
+        Font = F_REG,
+        TextSize = 12,
+        LayoutOrder = nextOrder(),
+    }, card)
+
+    ui.histRows = {}
+    for i = 1, 8 do
+        local row = mk("Frame", {
+            Size = UDim2.new(1, 0, 0, 36),
+            BackgroundColor3 = C.panel,
+            BorderSizePixel = 0,
+            Visible = false,
+            LayoutOrder = nextOrder(),
+        }, card)
+        corner(row, 10)
+
+        local bar = mk("Frame", {
+            Size = UDim2.fromOffset(4, 22),
+            Position = UDim2.fromOffset(8, 7),
+            BackgroundColor3 = C.accent,
+            BorderSizePixel = 0,
+        }, row)
+        corner(bar, 2)
+
+        local nameL = mk("TextLabel", {
+            Size = UDim2.new(1, -90, 0, 16),
+            Position = UDim2.fromOffset(18, 4),
+            BackgroundTransparency = 1,
+            Text = "",
+            TextColor3 = C.text,
+            Font = F_MED,
+            TextSize = 12,
+            TextXAlignment = Enum.TextXAlignment.Left,
+            TextTruncate = Enum.TextTruncate.AtEnd,
+        }, row)
+
+        local subL = mk("TextLabel", {
+            Size = UDim2.new(1, -90, 0, 14),
+            Position = UDim2.fromOffset(18, 18),
+            BackgroundTransparency = 1,
+            Text = "",
+            TextColor3 = C.sub,
+            Font = F_REG,
+            TextSize = 10,
+            TextXAlignment = Enum.TextXAlignment.Left,
+        }, row)
+
+        local tag = mk("TextLabel", {
+            Size = UDim2.fromOffset(60, 20),
+            Position = UDim2.new(1, -68, 0.5, -10),
+            BackgroundColor3 = C.card,
+            Text = "",
+            TextColor3 = C.text,
+            Font = F_MED,
+            TextSize = 10,
+            BorderSizePixel = 0,
+        }, row)
+        corner(tag, 6)
+
+        ui.histRows[i] = { row = row, bar = bar, name = nameL, sub = subL, tag = tag }
+    end
+end
+
+-- ========== PAGE: SETTINGS ==========
+do
+    local card = addCard(pSet, 0)
+    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
+    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+
+    addToggle(card, "No Animation", "Tắt cutscene & fade", "NoAnimation", true)
+    addToggle(card, "Skip Intro", "Bỏ qua intro shot", "SkipIntro", true)
+    addToggle(card, "Send Shot FX", "Gửi hiệu ứng bắn", "SendShotFx", true)
+    addToggle(card, "Auto Boost", "Tự bấm boost ở AFK station", "AutoBoost", false)
+end
+
+addSlider(pSet, "Max Angle", "MaxAngle", 20, 120, 5)
+addSlider(pSet, "Extra Delay (x0.05s)", "ExtraDelay", 0, 20, 1)
+addSlider(pSet, "Switch After (s)", "SwitchAfter", 3, 20, 1)
+addSlider(pSet, "Boost Delay (x0.1s)", "BoostDelay", 1, 15, 1)
+
+addButton(pSet, "Unload Script", function()
+    if env.CW_Unload then env.CW_Unload() end
+end, Color3.fromRGB(60, 30, 35))
+
+-- ---------- Refresh UI ----------
+local function statusMeta()
+    if not Config.AutoHunt then return C.off end
+    if Stats.state:find("hunting") then return C.good end
+    if Stats.state:find("no gun") or Stats.state:find("no character") then return C.bad end
+    if Stats.state:find("no target") then return C.warn end
+    return C.accent
+end
+
+local function refreshUI()
+    local col = statusMeta()
+    ui.stateLbl.Text = Stats.state or "idle"
+    ui.stateLbl.TextColor3 = col
+
+    if Stats.target then
+        ui.targetLbl.Text = "Target: " .. Stats.target .. "  [" .. (Stats.targetTier or "?") .. "]"
+        ui.targetLbl.TextColor3 = tierColor(Stats.targetTier)
+    else
+        ui.targetLbl.Text = "Target: —"
+        ui.targetLbl.TextColor3 = C.sub
+    end
+
+    ui.killsLbl.Text = "Catches: " .. Stats.kills
+    ui.lastLbl.Text = "Last: " .. (Stats.last ~= "" and Stats.last or "—")
+
+    -- rarity tags
+    for _, c in ipairs(ui.rarWrap:GetChildren()) do
+        if c:IsA("TextLabel") then c:Destroy() end
+    end
+    local list = {}
+    for _, t in ipairs(tierList) do list[#list + 1] = t.name end
+    list[#list + 1] = "?"
+    local idx = 0
+    for _, nm in ipairs(list) do
+        local c = Stats.byTier[nm]
+        if c and c > 0 then
+            idx += 1
+            local tg = mk("TextLabel", {
+                Size = UDim2.fromOffset(0, 22),
+                AutomaticSize = Enum.AutomaticSize.X,
+                BackgroundColor3 = tierColor(nm),
+                Text = "  " .. nm .. " ×" .. c .. "  ",
+                TextColor3 = Color3.new(1, 1, 1),
+                Font = F_MED,
+                TextSize = 11,
+                BorderSizePixel = 0,
+                LayoutOrder = idx,
+            }, ui.rarWrap)
+            corner(tg, 7)
+        end
+    end
+
+    -- history
+    local h = Stats.history
+    ui.histEmpty.Visible = #h == 0
+    for i, r in ipairs(ui.histRows) do
+        local e = h[i]
+        if e then
+            r.row.Visible = true
+            r.name.Text = (e.special and "★ " or "") .. e.name
+            r.bar.BackgroundColor3 = tierColor(e.tier)
+            r.sub.Text = fmtAgo(os.clock() - e.t)
+                .. (e.scale and ("  •  x" .. e.scale) or "")
+                .. (e.mutation and ("  •  " .. e.mutation) or "")
+            r.tag.Text = e.tier
+            r.tag.BackgroundColor3 = tierColor(e.tier)
+        else
+            r.row.Visible = false
+        end
+    end
+
+    if ui.cwStroke then
+        ui.cwStroke.Color = (col == C.off) and C.stroke or col
+    end
+end
+
+-- ---------- Menu open / close ----------
+local menuOpen = false
+local function setMenu(on)
+    menuOpen = on
+    if on then
+        Gui.Enabled = true
+        tw(Main, { GroupTransparency = 0 }, 0.25)
+        tw(MainScale, { Scale = 1 }, 0.35, Enum.EasingStyle.Back)
+    else
+        tw(Main, { GroupTransparency = 1 }, 0.18)
+        tw(MainScale, { Scale = 0.94 }, 0.18)
+        task.delay(0.2, function() if not menuOpen then Gui.Enabled = false end end)
+    end
+end
+
+local minimized = false
+MinBtn.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    tw(Main, { Size = UDim2.fromOffset(W, minimized and HEADER_H or H) }, 0.32, Enum.EasingStyle.Quint)
+    MinBtn.Text = minimized and "+" or "–"
+end)
+CloseBtn.MouseButton1Click:Connect(function() setMenu(false) end)
+
+-- Drag
+local drag, dragStart, startPos
+Header.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = true
+        dragStart = i.Position
+        startPos = Main.Position
+    end
+end)
+track(UserInputService.InputChanged:Connect(function(i)
+    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+        local d = i.Position - dragStart
+        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+    end
+end))
+track(UserInputService.InputEnded:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        drag = false
+    end
+end))
+
+-- Floating RZ button
+local ToggleBtn = mk("TextButton", {
+    Size = UDim2.fromOffset(46, 46),
+    Position = UDim2.new(0, 12, 0.5, -23),
+    BackgroundColor3 = C.panel,
+    AutoButtonColor = false,
+    Text = "SKY",
+    TextColor3 = C.text,
+    Font = F_BOLD,
+    TextSize = 14,
+    BorderSizePixel = 0,
+}, ToggleGui)
+corner(ToggleBtn, 23)
+ui.cwStroke = stroke(ToggleBtn, C.stroke, 2)
+pressFx(ToggleBtn)
+ToggleBtn.MouseButton1Click:Connect(function() setMenu(not menuOpen) end)
+
+track(UserInputService.InputBegan:Connect(function(i, gpe)
+    if gpe then return end
+    if i.KeyCode == Enum.KeyCode.RightShift then
+        setMenu(not menuOpen)
+    end
+end))
+
+-- UI loops
+task.spawn(function()
+    while Running do
+        pcall(refreshUI)
+        task.wait(0.22)
+    end
+end)
+
+track(RunService.RenderStepped:Connect(function()
+    local col = statusMeta()
+    StatusDot.BackgroundColor3 = col
+    if Config.AutoHunt then
+        local p = 0.5 + 0.5 * math.sin(os.clock() * 3.8)
+        StatusDot.BackgroundTransparency = 0.4 * p
+        local s = 11 + 2.5 * p
+        StatusDot.Size = UDim2.fromOffset(s, s)
+        StatusDot.Position = UDim2.fromOffset(18 - (s - 11) / 2, 22 - (s - 11) / 2)
+    else
+        StatusDot.BackgroundTransparency = 0
+        StatusDot.Size = UDim2.fromOffset(11, 11)
+        StatusDot.Position = UDim2.fromOffset(18, 22)
+    end
+end))
+
+Stats.onKill = function(e)
+    local top = {}
+    for i = 1, math.min(2, #tierList) do
+        top[tierList[i].name] = true
+    end
+    if e.special or top[e.tier] then
+        notify("★ " .. e.tier .. "  •  " .. e.name .. (e.mutation and (" (" .. e.mutation .. ")") or ""))
+    end
+end
+
+-- ========== UNLOAD ==========
+env.CW_Unload = function()
+    Running = false
+    Stats.onKill = nil
+    for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+    table.clear(Conns)
+    pcall(function() RunService:UnbindFromRenderStep("CW_Aim") end)
+    for _, h in ipairs(Hooks) do
+        if Orig[h.id] ~= nil then pcall(function() h.tbl[h.key] = Orig[h.id] end) end
+    end
+    pcall(function() applyZoneTiming(false) end)
+    pcall(function() Gui:Destroy() end)
+    pcall(function() ToggleGui:Destroy() end)
+end
+
+-- Start
+selectTab(1, true)
+setMenu(true)
+task.delay(0.45, function()
+    notify("SKY HUB " .. VERSION .. "  •  Owner: LUCAC")
+    if #missing > 0 then
+        task.delay(2.0, function()
+            notify("Missing: " .. table.concat(missing, ", "))
+        end)
+    end
+end)

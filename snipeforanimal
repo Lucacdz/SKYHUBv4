@@ -766,1116 +766,743 @@ task.spawn(function()
 end)
 
 -- =====================================================================
--- ========================== UI  v6.5 ULTRA ===========================
+-- =====================================================================
+-- ======================== UI v2 (CLEAN REBUILD) ======================
 -- =====================================================================
 
 local C = {
-    bg      = Color3.fromRGB(12, 14, 20),
-    panel   = Color3.fromRGB(18, 21, 30),
-    card    = Color3.fromRGB(24, 28, 40),
-    cardHi  = Color3.fromRGB(32, 38, 54),
-    stroke  = Color3.fromRGB(42, 48, 68),
-    text    = Color3.fromRGB(240, 243, 252),
-    sub     = Color3.fromRGB(130, 140, 165),
-    accent  = Color3.fromRGB(88, 166, 255),      -- soft blue
-    accent2 = Color3.fromRGB(140, 100, 255),     -- purple
-    good    = Color3.fromRGB(52, 211, 153),
-    bad     = Color3.fromRGB(248, 113, 113),
-    warn    = Color3.fromRGB(251, 191, 36),
-    off     = Color3.fromRGB(55, 62, 85),
+	bg     = Color3.fromRGB(16, 18, 26),
+	panel  = Color3.fromRGB(22, 25, 36),
+	card   = Color3.fromRGB(30, 34, 48),
+	stroke = Color3.fromRGB(50, 56, 78),
+	text   = Color3.fromRGB(235, 238, 250),
+	sub    = Color3.fromRGB(140, 148, 170),
+	accent = Color3.fromRGB(80, 160, 255),
+	good   = Color3.fromRGB(60, 200, 140),
+	bad    = Color3.fromRGB(240, 90, 100),
+	warn   = Color3.fromRGB(255, 180, 70),
+	off    = Color3.fromRGB(60, 66, 90),
 }
 
-local F_REG  = Enum.Font.Gotham
-local F_MED  = Enum.Font.GothamMedium
-local F_BOLD = Enum.Font.GothamBold
+local FONT = Enum.Font.Gotham
+local FONT_B = Enum.Font.GothamBold
+local FONT_M = Enum.Font.GothamMedium
 
 local function mk(class, props, parent)
-    local i = Instance.new(class)
-    for k, v in pairs(props) do i[k] = v end
-    if parent then i.Parent = parent end
-    return i
+	local o = Instance.new(class)
+	for k, v in pairs(props) do o[k] = v end
+	if parent then o.Parent = parent end
+	return o
+end
+local function corner(o, r) return mk("UICorner", { CornerRadius = UDim.new(0, r or 8) }, o) end
+local function pad(o, l, r, t, b)
+	return mk("UIPadding", {
+		PaddingLeft = UDim.new(0, l or 8),
+		PaddingRight = UDim.new(0, r or 8),
+		PaddingTop = UDim.new(0, t or 6),
+		PaddingBottom = UDim.new(0, b or 6),
+	}, o)
+end
+local function tw(o, props, t)
+	local tr = TweenService:Create(o, TweenInfo.new(t or 0.15, Enum.EasingStyle.Quad, Enum.EasingDirection.Out), props)
+	tr:Play()
+	return tr
 end
 
-local function corner(o, r)
-    return mk("UICorner", { CornerRadius = UDim.new(0, r or 10) }, o)
-end
-
-local function stroke(o, col, th)
-    return mk("UIStroke", { Color = col or C.stroke, Thickness = th or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border }, o)
-end
-
-local function tw(o, props, t, style, dir)
-    local info = TweenInfo.new(t or 0.2, style or Enum.EasingStyle.Quint, dir or Enum.EasingDirection.Out)
-    local tr = TweenService:Create(o, info, props)
-    tr:Play()
-    return tr
-end
-
-local order = 0
-local function nextOrder()
-    order += 1
-    return order
-end
-
--- tier colors
-local tierPalette = {
-    Color3.fromRGB(255, 95, 160),
-    Color3.fromRGB(255, 175, 55),
-    Color3.fromRGB(170, 110, 255),
-    Color3.fromRGB(80, 170, 255),
-    Color3.fromRGB(55, 220, 160),
-    Color3.fromRGB(145, 155, 175),
-}
-local tierColorMap = {}
-do
-    local n = #tierList
-    for i, t in ipairs(tierList) do
-        local idx = n <= 1 and 1 or (math.floor((i - 1) / math.max(n - 1, 1) * (#tierPalette - 1) + 0.5) + 1)
-        tierColorMap[t.name] = tierPalette[idx]
-    end
-end
-local UNKNOWN_COLOR = Color3.fromRGB(110, 120, 145)
-local function tierColor(name)
-    return tierColorMap[name] or UNKNOWN_COLOR
-end
-
-local function fmtTime(s)
-    s = math.max(0, math.floor(s))
-    local h, m, sec = s // 3600, (s % 3600) // 60, s % 60
-    if h > 0 then return string.format("%d:%02d:%02d", h, m, sec) end
-    return string.format("%02d:%02d", m, sec)
-end
-
-local function fmtAgo(s)
-    s = math.floor(s)
-    if s < 5 then return "just now" end
-    if s < 60 then return s .. "s ago" end
-    if s < 3600 then return (s // 60) .. "m ago" end
-    return (s // 3600) .. "h ago"
-end
-
--- ---------- Root ----------
-local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
-local cam0 = workspace.CurrentCamera
-local vp0 = cam0 and cam0.ViewportSize or Vector2.new(1280, 720)
-local W = math.clamp(vp0.X - 48, 230, isTouch and 260 or 280)
-local H = math.clamp(vp0.Y - (isTouch and 120 or 180), 240, 340)
-local HEADER_H = 42
-local MIN_W, MIN_H = 220, 200
-local MAX_W, MAX_H = isTouch and 320 or 380, isTouch and 420 or 500
-
--- Parent GUI to gethui/CoreGui so cutscenes & character respawn cannot destroy it
+-- parent safe
 local function getGuiParent()
-    local ok, hui = pcall(function()
-        if gethui then return gethui() end
-        if get_hidden_gui then return get_hidden_gui() end
-        return nil
-    end)
-    if ok and hui then return hui end
-    local cg = game:GetService("CoreGui")
-    local ok2 = pcall(function()
-        local t = Instance.new("Folder")
-        t.Parent = cg
-        t:Destroy()
-    end)
-    if ok2 then return cg end
-    return PlayerGui
+	local ok, hui = pcall(function()
+		if gethui then return gethui() end
+		if get_hidden_gui then return get_hidden_gui() end
+	end)
+	if ok and hui then return hui end
+	local cg = game:GetService("CoreGui")
+	local ok2 = pcall(function()
+		local t = Instance.new("Folder"); t.Parent = cg; t:Destroy()
+	end)
+	if ok2 then return cg end
+	return PlayerGui
 end
-
 local guiParent = getGuiParent()
 
+local isTouch = UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+local WIN_W = isTouch and 260 or 280
+local WIN_H = isTouch and 320 or 360
+
 local Gui = mk("ScreenGui", {
-    Name = "CW_Menu",
-    ResetOnSpawn = false,
-    IgnoreGuiInset = true,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    DisplayOrder = 999,
-    Parent = guiParent,
-})
--- ensure parent
-Gui.Parent = guiParent
+	Name = "CW_Menu",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 999,
+}, guiParent)
 _G.CW_Menu = Gui
 
 local ToggleGui = mk("ScreenGui", {
-    Name = "CW_Toggle",
-    ResetOnSpawn = false,
-    IgnoreGuiInset = true,
-    ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
-    DisplayOrder = 1000,
-    Parent = guiParent,
-})
-ToggleGui.Parent = guiParent
+	Name = "CW_Toggle",
+	ResetOnSpawn = false,
+	IgnoreGuiInset = true,
+	ZIndexBehavior = Enum.ZIndexBehavior.Sibling,
+	DisplayOrder = 1000,
+}, guiParent)
 
-local Main = mk("CanvasGroup", {
-    Name = "Main",
-    AnchorPoint = Vector2.new(0.5, 0),
-    Position = UDim2.new(0.5, 0, 0.5, -H / 2),
-    Size = UDim2.fromOffset(W, H),
-    BackgroundColor3 = C.bg,
-    BorderSizePixel = 0,
-    GroupTransparency = 1,
+-- MAIN WINDOW
+local Main = mk("Frame", {
+	Name = "Main",
+	AnchorPoint = Vector2.new(0.5, 0.5),
+	Position = UDim2.fromScale(0.5, 0.5),
+	Size = UDim2.fromOffset(WIN_W, WIN_H),
+	BackgroundColor3 = C.bg,
+	BorderSizePixel = 0,
+	Visible = false,
 }, Gui)
-corner(Main, 14)
-stroke(Main, C.stroke, 1.4)
-local MainScale = mk("UIScale", { Scale = 1 }, Main)
+corner(Main, 12)
+mk("UIStroke", { Color = C.stroke, Thickness = 1 }, Main)
 
--- Resize handle (bottom-right)
-local ResizeHit = mk("TextButton", {
-    Size = UDim2.fromOffset(22, 22),
-    Position = UDim2.new(1, -22, 1, -22),
-    BackgroundTransparency = 1,
-    Text = "",
-    AutoButtonColor = false,
-    ZIndex = 20,
-}, Main)
-local ResizeMark = mk("Frame", {
-    Size = UDim2.fromOffset(10, 10),
-    Position = UDim2.new(1, -14, 1, -14),
-    BackgroundColor3 = C.stroke,
-    BorderSizePixel = 0,
-    ZIndex = 21,
-}, Main)
-corner(ResizeMark, 2)
-do
-    local resizing, rStart, w0, h0 = false, nil, W, H
-    ResizeHit.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            resizing = true
-            rStart = i.Position
-            w0, h0 = Main.AbsoluteSize.X, Main.AbsoluteSize.Y
-        end
-    end)
-    track(UserInputService.InputChanged:Connect(function(i)
-        if not resizing then return end
-        if i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch then
-            local d = i.Position - rStart
-            local nw = math.clamp(w0 + d.X, MIN_W, MAX_W)
-            local nh = math.clamp(h0 + d.Y, MIN_H, MAX_H)
-            W, H = nw, nh
-            Main.Size = UDim2.fromOffset(nw, nh)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            resizing = false
-        end
-    end))
-end
-
--- ---------- Toast ----------
-local Toast = mk("TextLabel", {
-    AnchorPoint = Vector2.new(0.5, 0),
-    Position = UDim2.new(0.5, 0, 0, -70),
-    Size = UDim2.fromOffset(0, 36),
-    AutomaticSize = Enum.AutomaticSize.X,
-    BackgroundColor3 = C.panel,
-    BorderSizePixel = 0,
-    Text = "",
-    TextColor3 = C.text,
-    Font = F_MED,
-    TextSize = 13,
-    Visible = false,
-    ZIndex = 60,
-}, ToggleGui)
-corner(Toast, 18)
-stroke(Toast, C.accent, 1.2)
-mk("UIPadding", { PaddingLeft = UDim.new(0, 18), PaddingRight = UDim.new(0, 18) }, Toast)
-
-local toastId = 0
-local function notify(msg)
-    toastId += 1
-    local id = toastId
-    Toast.Text = msg
-    if not Toast.Visible then Toast.Position = UDim2.new(0.5, 0, 0, -70) end
-    Toast.Visible = true
-    tw(Toast, { Position = UDim2.new(0.5, 0, 0, 20) }, 0.35, Enum.EasingStyle.Back)
-    task.delay(2.0, function()
-        if id ~= toastId then return end
-        tw(Toast, { Position = UDim2.new(0.5, 0, 0, -70) }, 0.28)
-        task.delay(0.3, function() if id == toastId then Toast.Visible = false end end)
-    end)
-end
-
--- ---------- Header ----------
+-- HEADER
 local Header = mk("Frame", {
-    Size = UDim2.new(1, 0, 0, HEADER_H),
-    BackgroundColor3 = C.panel,
-    BorderSizePixel = 0,
+	Size = UDim2.new(1, 0, 0, 40),
+	BackgroundColor3 = C.panel,
+	BorderSizePixel = 0,
 }, Main)
-
--- Accent line under header
-mk("Frame", {
-    Size = UDim2.new(1, 0, 0, 2),
-    Position = UDim2.new(0, 0, 1, -2),
-    BackgroundColor3 = C.accent,
-    BorderSizePixel = 0,
-    BackgroundTransparency = 0.55,
-}, Header)
 
 local StatusDot = mk("Frame", {
-    Size = UDim2.fromOffset(9, 9),
-    Position = UDim2.fromOffset(14, 19),
-    BackgroundColor3 = C.off,
-    BorderSizePixel = 0,
-    ZIndex = 3,
+	Size = UDim2.fromOffset(8, 8),
+	Position = UDim2.fromOffset(12, 16),
+	BackgroundColor3 = C.off,
+	BorderSizePixel = 0,
 }, Header)
-corner(StatusDot, 6)
-stroke(StatusDot, C.panel, 2)
+corner(StatusDot, 4)
 
 mk("TextLabel", {
-    Size = UDim2.new(1, -120, 0, 18),
-    Position = UDim2.fromOffset(28, 6),
-    BackgroundTransparency = 1,
-    Text = "SKY HUB",
-    TextColor3 = C.text,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    Font = F_BOLD,
-    TextSize = 14,
-    TextTruncate = Enum.TextTruncate.AtEnd,
+	Size = UDim2.new(1, -100, 0, 18),
+	Position = UDim2.fromOffset(26, 4),
+	BackgroundTransparency = 1,
+	Text = "SKY HUB",
+	TextColor3 = C.text,
+	Font = FONT_B,
+	TextSize = 14,
+	TextXAlignment = Enum.TextXAlignment.Left,
 }, Header)
 
-local VerTag = mk("TextLabel", {
-    Size = UDim2.new(1, -120, 0, 14),
-    Position = UDim2.fromOffset(28, 26),
-    BackgroundTransparency = 1,
-    Text = VERSION .. " • LUCAC",
-    TextSize = 10,
-    Font = F_MED,
-    TextColor3 = C.accent,
-    TextXAlignment = Enum.TextXAlignment.Left,
-    TextTruncate = Enum.TextTruncate.AtEnd,
+mk("TextLabel", {
+	Size = UDim2.new(1, -100, 0, 14),
+	Position = UDim2.fromOffset(26, 22),
+	BackgroundTransparency = 1,
+	Text = VERSION .. "  |  LUCAC",
+	TextColor3 = C.accent,
+	Font = FONT_M,
+	TextSize = 10,
+	TextXAlignment = Enum.TextXAlignment.Left,
 }, Header)
 
-local function headerBtn(txt, x, col)
-    local b = mk("TextButton", {
-        Size = UDim2.fromOffset(28, 28),
-        Position = UDim2.new(1, x, 0.5, -14),
-        BackgroundColor3 = col or C.card,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = txt,
-        TextColor3 = C.text,
-        Font = F_BOLD,
-        TextSize = 16,
-    }, Header)
-    corner(b, 8)
-    stroke(b, C.stroke, 1)
-    b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = C.cardHi }, 0.12) end)
-    b.MouseLeave:Connect(function() tw(b, { BackgroundColor3 = col or C.card }, 0.12) end)
-    return b
+local function makeHeaderBtn(txt, x)
+	local b = mk("TextButton", {
+		Size = UDim2.fromOffset(26, 26),
+		Position = UDim2.new(1, x, 0.5, -13),
+		BackgroundColor3 = C.card,
+		BorderSizePixel = 0,
+		Text = txt,
+		TextColor3 = C.text,
+		Font = FONT_B,
+		TextSize = 14,
+		AutoButtonColor = false,
+	}, Header)
+	corner(b, 6)
+	return b
 end
+local CloseBtn = makeHeaderBtn("X", -32)
+local MinBtn = makeHeaderBtn("-", -62)
 
-local CloseBtn = headerBtn("×", -38, C.card)
-local MinBtn   = headerBtn("–", -70, C.card)
-
--- ---------- Tabs ----------
-local TAB_Y, TAB_H = HEADER_H, 34
+-- TABS
 local TabBar = mk("Frame", {
-    Position = UDim2.fromOffset(0, TAB_Y),
-    Size = UDim2.new(1, 0, 0, TAB_H),
-    BackgroundColor3 = C.panel,
-    BorderSizePixel = 0,
+	Position = UDim2.fromOffset(0, 40),
+	Size = UDim2.new(1, 0, 0, 32),
+	BackgroundColor3 = C.panel,
+	BorderSizePixel = 0,
 }, Main)
-
-local Indicator = mk("Frame", {
-    Size = UDim2.new(0.25, -16, 0, 3),
-    Position = UDim2.new(0, 8, 1, -3),
-    BackgroundColor3 = C.accent,
-    BorderSizePixel = 0,
+mk("Frame", {
+	Size = UDim2.new(1, 0, 0, 1),
+	Position = UDim2.new(0, 0, 1, -1),
+	BackgroundColor3 = C.stroke,
+	BorderSizePixel = 0,
 }, TabBar)
-corner(Indicator, 2)
 
-local PagesHolder = mk("Frame", {
-    Position = UDim2.fromOffset(0, TAB_Y + TAB_H),
-    Size = UDim2.new(1, 0, 1, -(TAB_Y + TAB_H)),
-    BackgroundTransparency = 1,
-    ClipsDescendants = true,
-}, Main)
-
-local function newPage()
-    local p = mk("ScrollingFrame", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        BorderSizePixel = 0,
-        CanvasSize = UDim2.new(),
-        AutomaticCanvasSize = Enum.AutomaticSize.Y,
-        ScrollBarThickness = 3,
-        ScrollBarImageColor3 = C.stroke,
-        ScrollingDirection = Enum.ScrollingDirection.Y,
-        VerticalScrollBarInset = Enum.ScrollBarInset.ScrollBar,
-        Visible = false,
-    }, PagesHolder)
-    local lay = mk("UIListLayout", {
-        Padding = UDim.new(0, 6),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-        FillDirection = Enum.FillDirection.Vertical,
-        HorizontalAlignment = Enum.HorizontalAlignment.Center,
-    }, p)
-    mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 8),
-        PaddingRight = UDim.new(0, 8),
-        PaddingTop = UDim.new(0, 6),
-        PaddingBottom = UDim.new(0, 10),
-    }, p)
-    return p
-end
-
-local pHunt, pFilter, pInfo, pSet = newPage(), newPage(), newPage(), newPage()
-local pages = { pHunt, pFilter, pInfo, pSet }
-local tabNames = { "Hunt", "Filter", "Info", "Settings" }
+local tabNames = { "Hunt", "Filter", "Info", "Set" }
 local tabBtns = {}
+local pages = {}
 local curTab = 0
 
-local function selectTab(i, instant)
-    if i == curTab then return end
-    curTab = i
-    for k, pg in ipairs(pages) do
-        local on = (k == i)
-        if on then
-            pg.Visible = true
-            if not instant then
-                pg.Position = UDim2.fromOffset(0, 14)
-                tw(pg, { Position = UDim2.fromOffset(0, 0) }, 0.28, Enum.EasingStyle.Quint)
-            else
-                pg.Position = UDim2.fromOffset(0, 0)
-            end
-        else
-            pg.Visible = false
-        end
-        tw(tabBtns[k], { TextColor3 = on and C.text or C.sub }, 0.15)
-    end
-    local target = UDim2.new((i - 1) * 0.25, 8, 1, -3)
-    if instant then
-        Indicator.Position = target
-    else
-        tw(Indicator, { Position = target }, 0.3, Enum.EasingStyle.Quint)
-    end
+local Indicator = mk("Frame", {
+	Size = UDim2.new(0.25, -8, 0, 2),
+	Position = UDim2.new(0, 4, 1, -2),
+	BackgroundColor3 = C.accent,
+	BorderSizePixel = 0,
+}, TabBar)
+
+-- CONTENT AREA
+local Content = mk("Frame", {
+	Position = UDim2.fromOffset(0, 72),
+	Size = UDim2.new(1, 0, 1, -72),
+	BackgroundTransparency = 1,
+	ClipsDescendants = true,
+}, Main)
+
+local function makePage()
+	local sf = mk("ScrollingFrame", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		ScrollBarThickness = 3,
+		ScrollBarImageColor3 = C.stroke,
+		CanvasSize = UDim2.new(0, 0, 0, 0),
+		AutomaticCanvasSize = Enum.AutomaticSize.Y,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+		Visible = false,
+	}, Content)
+	mk("UIListLayout", {
+		Padding = UDim.new(0, 6),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		FillDirection = Enum.FillDirection.Vertical,
+	}, sf)
+	pad(sf, 8, 8, 8, 10)
+	return sf
 end
 
 for i, name in ipairs(tabNames) do
-    local b = mk("TextButton", {
-        Size = UDim2.new(0.25, 0, 1, 0),
-        Position = UDim2.new((i - 1) * 0.25, 0, 0, 0),
-        BackgroundTransparency = 1,
-        Text = name,
-        TextColor3 = C.sub,
-        Font = F_MED,
-        TextSize = 12,
-        AutoButtonColor = false,
-    }, TabBar)
-    tabBtns[i] = b
-    b.MouseButton1Click:Connect(function() selectTab(i) end)
+	pages[i] = makePage()
+	local b = mk("TextButton", {
+		Size = UDim2.new(0.25, 0, 1, 0),
+		Position = UDim2.new((i - 1) * 0.25, 0, 0, 0),
+		BackgroundTransparency = 1,
+		Text = name,
+		TextColor3 = C.sub,
+		Font = FONT_M,
+		TextSize = 12,
+		AutoButtonColor = false,
+	}, TabBar)
+	tabBtns[i] = b
 end
 
--- ---------- Helpers for controls ----------
+local function selectTab(i)
+	if curTab == i then return end
+	curTab = i
+	for k, p in ipairs(pages) do
+		p.Visible = (k == i)
+		tabBtns[k].TextColor3 = (k == i) and C.text or C.sub
+	end
+	Indicator.Position = UDim2.new((i - 1) * 0.25, 4, 1, -2)
+end
+
+for i, b in ipairs(tabBtns) do
+	b.MouseButton1Click:Connect(function() selectTab(i) end)
+end
+
+-- ===== UI helpers =====
 local ui = {}
-
-local function pressFx(btn)
-    btn.MouseButton1Down:Connect(function()
-        tw(btn, { Size = btn.Size - UDim2.fromOffset(2, 2) }, 0.08)
-    end)
-    btn.MouseButton1Up:Connect(function()
-        tw(btn, { Size = btn.Size + UDim2.fromOffset(2, 2) }, 0.12)
-    end)
+local order = 0
+local function nextOrder()
+	order += 1
+	return order
 end
 
-local function addCard(parent, height)
-    local card = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, height or 0),
-        AutomaticSize = height and Enum.AutomaticSize.None or Enum.AutomaticSize.Y,
-        BackgroundColor3 = C.card,
-        BorderSizePixel = 0,
-        LayoutOrder = nextOrder(),
-    }, parent)
-    corner(card, 10)
-    stroke(card, C.stroke, 1)
-    return card
+local function addSection(parent, title)
+	local f = mk("Frame", {
+		Size = UDim2.new(1, 0, 0, 0),
+		AutomaticSize = Enum.AutomaticSize.Y,
+		BackgroundColor3 = C.card,
+		BorderSizePixel = 0,
+		LayoutOrder = nextOrder(),
+	}, parent)
+	corner(f, 8)
+	pad(f, 8, 8, 6, 6)
+	mk("UIListLayout", {
+		Padding = UDim.new(0, 4),
+		SortOrder = Enum.SortOrder.LayoutOrder,
+		FillDirection = Enum.FillDirection.Vertical,
+	}, f)
+	if title then
+		mk("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 16),
+			BackgroundTransparency = 1,
+			Text = title,
+			TextColor3 = C.sub,
+			Font = FONT_M,
+			TextSize = 10,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			LayoutOrder = nextOrder(),
+		}, f)
+	end
+	return f
 end
 
--- Modern pill toggle
-local function addToggle(parent, title, desc, key, default)
-    -- Single-line compact row (title only) to avoid text overlap on small GUI
-    local row = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, 36),
-        BackgroundTransparency = 1,
-        LayoutOrder = nextOrder(),
-    }, parent)
+local function addToggle(parent, label, key, default)
+	if Config[key] == nil then Config[key] = default end
+	local row = mk("Frame", {
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+	}, parent)
 
-    mk("TextLabel", {
-        Size = UDim2.new(1, -54, 1, 0),
-        Position = UDim2.fromOffset(4, 0),
-        BackgroundTransparency = 1,
-        Text = title,
-        TextColor3 = C.text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextYAlignment = Enum.TextYAlignment.Center,
-        Font = F_MED,
-        TextSize = 13,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-    }, row)
+	mk("TextLabel", {
+		Size = UDim2.new(1, -50, 1, 0),
+		BackgroundTransparency = 1,
+		Text = label,
+		TextColor3 = C.text,
+		Font = FONT_M,
+		TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextYAlignment = Enum.TextYAlignment.Center,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+	}, row)
 
-    local track = mk("Frame", {
-        Size = UDim2.fromOffset(42, 24),
-        Position = UDim2.new(1, -46, 0.5, -12),
-        BackgroundColor3 = default and C.accent or C.off,
-        BorderSizePixel = 0,
-        ZIndex = 2,
-    }, row)
-    corner(track, 12)
+	local track = mk("Frame", {
+		Size = UDim2.fromOffset(40, 22),
+		Position = UDim2.new(1, -40, 0.5, -11),
+		BackgroundColor3 = Config[key] and C.accent or C.off,
+		BorderSizePixel = 0,
+	}, row)
+	corner(track, 11)
 
-    local knob = mk("Frame", {
-        Size = UDim2.fromOffset(18, 18),
-        Position = UDim2.fromOffset(default and 21 or 3, 3),
-        BackgroundColor3 = Color3.new(1, 1, 1),
-        BorderSizePixel = 0,
-        ZIndex = 3,
-    }, track)
-    corner(knob, 9)
+	local knob = mk("Frame", {
+		Size = UDim2.fromOffset(16, 16),
+		Position = UDim2.fromOffset(Config[key] and 21 or 3, 3),
+		BackgroundColor3 = Color3.new(1, 1, 1),
+		BorderSizePixel = 0,
+	}, track)
+	corner(knob, 8)
 
-    local function setState(on, anim)
-        Config[key] = on
-        local col = on and C.accent or C.off
-        local pos = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
-        if anim then
-            tw(track, { BackgroundColor3 = col }, 0.18)
-            tw(knob, { Position = pos }, 0.2, Enum.EasingStyle.Back)
-        else
-            track.BackgroundColor3 = col
-            knob.Position = pos
-        end
-    end
+	local btn = mk("TextButton", {
+		Size = UDim2.fromScale(1, 1),
+		BackgroundTransparency = 1,
+		Text = "",
+		AutoButtonColor = false,
+	}, row)
 
-    local btn = mk("TextButton", {
-        Size = UDim2.fromScale(1, 1),
-        BackgroundTransparency = 1,
-        Text = "",
-        AutoButtonColor = false,
-        ZIndex = 4,
-    }, row)
-    btn.MouseButton1Click:Connect(function()
-        setState(not Config[key], true)
-    end)
-
-    setState(default or false, false)
-    return setState
+	local function apply(on)
+		Config[key] = on
+		track.BackgroundColor3 = on and C.accent or C.off
+		knob.Position = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
+	end
+	btn.MouseButton1Click:Connect(function()
+		apply(not Config[key])
+	end)
+	apply(Config[key])
 end
 
-local function addSlider(parent, title, key, minV, maxV, step)
-    local card = addCard(parent, 56)
-    mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, 10),
-        PaddingTop = UDim.new(0, 6),
-        PaddingBottom = UDim.new(0, 6),
-    }, card)
+local function addSlider(parent, label, key, minV, maxV, step)
+	local box = mk("Frame", {
+		Size = UDim2.new(1, 0, 0, 44),
+		BackgroundTransparency = 1,
+		LayoutOrder = nextOrder(),
+	}, parent)
 
-    local label = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 16),
-        BackgroundTransparency = 1,
-        Text = title .. ": " .. tostring(Config[key]),
-        TextColor3 = C.text,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        Font = F_MED,
-        TextSize = 12,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-    }, card)
+	local lab = mk("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 16),
+		BackgroundTransparency = 1,
+		Text = label .. ": " .. tostring(Config[key]),
+		TextColor3 = C.text,
+		Font = FONT_M,
+		TextSize = 12,
+		TextXAlignment = Enum.TextXAlignment.Left,
+	}, box)
 
-    local barBg = mk("TextButton", {
-        Size = UDim2.new(1, 0, 0, 14),
-        Position = UDim2.fromOffset(0, 28),
-        BackgroundColor3 = C.off,
-        BorderSizePixel = 0,
-        Text = "",
-        AutoButtonColor = false,
-    }, card)
-    corner(barBg, 7)
+	local bar = mk("TextButton", {
+		Size = UDim2.new(1, 0, 0, 12),
+		Position = UDim2.fromOffset(0, 24),
+		BackgroundColor3 = C.off,
+		BorderSizePixel = 0,
+		Text = "",
+		AutoButtonColor = false,
+	}, box)
+	corner(bar, 6)
 
-    local fill = mk("Frame", {
-        Size = UDim2.new(math.clamp((Config[key] - minV) / math.max(maxV - minV, 1), 0, 1), 0, 1, 0),
-        BackgroundColor3 = C.accent,
-        BorderSizePixel = 0,
-    }, barBg)
-    corner(fill, 7)
+	local fill = mk("Frame", {
+		Size = UDim2.new(math.clamp((Config[key] - minV) / (maxV - minV), 0, 1), 0, 1, 0),
+		BackgroundColor3 = C.accent,
+		BorderSizePixel = 0,
+	}, bar)
+	corner(fill, 6)
 
-    local dragging = false
-    local function update(x)
-        local abs = barBg.AbsolutePosition.X
-        local size = math.max(barBg.AbsoluteSize.X, 1)
-        local rel = math.clamp((x - abs) / size, 0, 1)
-        local val = minV + rel * (maxV - minV)
-        if step then val = math.floor(val / step + 0.5) * step end
-        val = math.clamp(val, minV, maxV)
-        Config[key] = val
-        fill.Size = UDim2.new(rel, 0, 1, 0)
-        label.Text = title .. ": " .. tostring(val)
-    end
-
-    barBg.InputBegan:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = true
-            update(inp.Position.X)
-        end
-    end)
-    track(UserInputService.InputChanged:Connect(function(inp)
-        if dragging and (inp.UserInputType == Enum.UserInputType.MouseMovement or inp.UserInputType == Enum.UserInputType.Touch) then
-            update(inp.Position.X)
-        end
-    end))
-    track(UserInputService.InputEnded:Connect(function(inp)
-        if inp.UserInputType == Enum.UserInputType.MouseButton1 or inp.UserInputType == Enum.UserInputType.Touch then
-            dragging = false
-        end
-    end))
+	local dragging = false
+	local function update(x)
+		local rel = math.clamp((x - bar.AbsolutePosition.X) / math.max(bar.AbsoluteSize.X, 1), 0, 1)
+		local val = minV + rel * (maxV - minV)
+		if step then val = math.floor(val / step + 0.5) * step end
+		val = math.clamp(val, minV, maxV)
+		Config[key] = val
+		fill.Size = UDim2.new(rel, 0, 1, 0)
+		lab.Text = label .. ": " .. tostring(val)
+	end
+	bar.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			update(i.Position.X)
+		end
+	end)
+	track(UserInputService.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			update(i.Position.X)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
 end
 
-local function addButton(parent, text, cb, color)
-    local b = mk("TextButton", {
-        Size = UDim2.new(1, 0, 0, 36),
-        BackgroundColor3 = color or C.card,
-        BorderSizePixel = 0,
-        AutoButtonColor = false,
-        Text = text,
-        TextColor3 = C.text,
-        Font = F_MED,
-        TextSize = 14,
-        LayoutOrder = nextOrder(),
-    }, parent)
-    corner(b, 10)
-    stroke(b, C.stroke, 1)
-    pressFx(b)
-    b.MouseEnter:Connect(function() tw(b, { BackgroundColor3 = (color or C.card):Lerp(Color3.new(1,1,1), 0.08) }, 0.12) end)
-    b.MouseLeave:Connect(function() tw(b, { BackgroundColor3 = color or C.card }, 0.12) end)
-    b.MouseButton1Click:Connect(cb)
-    return b
+local function addLabel(parent, text, bold)
+	return mk("TextLabel", {
+		Size = UDim2.new(1, 0, 0, 18),
+		BackgroundTransparency = 1,
+		Text = text,
+		TextColor3 = bold and C.text or C.sub,
+		Font = bold and FONT_B or FONT,
+		TextSize = bold and 13 or 11,
+		TextXAlignment = Enum.TextXAlignment.Left,
+		TextTruncate = Enum.TextTruncate.AtEnd,
+		LayoutOrder = nextOrder(),
+	}, parent)
 end
 
--- ========== PAGE: HUNT ==========
+-- ========== PAGE HUNT ==========
 do
-    -- Status card (top, clear, no overlap)
-    local statusCard = addCard(pHunt, 0)
-    mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, 10),
-        PaddingTop = UDim.new(0, 8),
-        PaddingBottom = UDim.new(0, 8),
-    }, statusCard)
-    local statusLay = mk("UIListLayout", {
-        Padding = UDim.new(0, 2),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }, statusCard)
+	local p = pages[1]
+	local st = addSection(p, "STATUS")
+	ui.stateLbl = addLabel(st, "idle", true)
+	ui.targetLbl = addLabel(st, "Target: —", false)
 
-    mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 14),
-        BackgroundTransparency = 1,
-        Text = "STATUS",
-        TextColor3 = C.sub,
-        Font = F_MED,
-        TextSize = 10,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = 1,
-    }, statusCard)
-
-    ui.stateLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
-        BackgroundTransparency = 1,
-        Text = "idle",
-        TextColor3 = C.text,
-        Font = F_BOLD,
-        TextSize = 13,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = 2,
-    }, statusCard)
-
-    ui.targetLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 16),
-        BackgroundTransparency = 1,
-        Text = "Target: —",
-        TextColor3 = C.sub,
-        Font = F_REG,
-        TextSize = 11,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = 3,
-    }, statusCard)
+	local opts = addSection(p, "OPTIONS")
+	addToggle(opts, "Auto Hunt", "AutoHunt", false)
+	addToggle(opts, "Auto Zone", "AutoZone", true)
+	addToggle(opts, "Auto Shoot", "AutoShoot", true)
+	addToggle(opts, "Direct Shot", "DirectShot", true)
+	addToggle(opts, "Prefer Best", "PreferBest", true)
+	addToggle(opts, "Auto Aim", "AutoAim", true)
+	addToggle(opts, "Max Range", "MaxRange", true)
 end
 
+-- ========== PAGE FILTER ==========
 do
-    local mainCard = addCard(pHunt, 0)
-    mk("UIPadding", {
-        PaddingLeft = UDim.new(0, 10),
-        PaddingRight = UDim.new(0, 10),
-        PaddingTop = UDim.new(0, 6),
-        PaddingBottom = UDim.new(0, 6),
-    }, mainCard)
-    mk("UIListLayout", {
-        Padding = UDim.new(0, 2),
-        SortOrder = Enum.SortOrder.LayoutOrder,
-    }, mainCard)
+	local p = pages[2]
+	local f = addSection(p, "FILTER")
+	addToggle(f, "Skip Special", "SkipSpecial", false)
+	addToggle(f, "Skip Unknown Tier", "SkipUnknownTier", false)
 
-    addToggle(mainCard, "Auto Hunt", nil, "AutoHunt", false)
-    addToggle(mainCard, "Auto Zone", nil, "AutoZone", true)
-    addToggle(mainCard, "Auto Shoot", nil, "AutoShoot", true)
-    addToggle(mainCard, "Prefer Best", nil, "PreferBest", true)
-    addToggle(mainCard, "Auto Aim", nil, "AutoAim", true)
-    addToggle(mainCard, "Max Range", nil, "MaxRange", true)
-    addToggle(mainCard, "Direct Shot", nil, "DirectShot", true)
+	local tiers = addSection(p, "SKIP TIERS")
+	for _, t in ipairs(tierList) do
+		local row = mk("Frame", {
+			Size = UDim2.new(1, 0, 0, 28),
+			BackgroundTransparency = 1,
+			LayoutOrder = nextOrder(),
+		}, tiers)
+		local dot = mk("Frame", {
+			Size = UDim2.fromOffset(8, 8),
+			Position = UDim2.fromOffset(0, 10),
+			BackgroundColor3 = Color3.fromRGB(100, 140, 255),
+			BorderSizePixel = 0,
+		}, row)
+		corner(dot, 4)
+		mk("TextLabel", {
+			Size = UDim2.new(1, -50, 1, 0),
+			Position = UDim2.fromOffset(14, 0),
+			BackgroundTransparency = 1,
+			Text = t.name,
+			TextColor3 = C.text,
+			Font = FONT_M,
+			TextSize = 12,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextYAlignment = Enum.TextYAlignment.Center,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+		}, row)
+		local track = mk("Frame", {
+			Size = UDim2.fromOffset(36, 20),
+			Position = UDim2.new(1, -36, 0.5, -10),
+			BackgroundColor3 = C.off,
+			BorderSizePixel = 0,
+		}, row)
+		corner(track, 10)
+		local knob = mk("Frame", {
+			Size = UDim2.fromOffset(14, 14),
+			Position = UDim2.fromOffset(3, 3),
+			BackgroundColor3 = Color3.new(1, 1, 1),
+			BorderSizePixel = 0,
+		}, track)
+		corner(knob, 7)
+		local btn = mk("TextButton", {
+			Size = UDim2.fromScale(1, 1),
+			BackgroundTransparency = 1,
+			Text = "",
+			AutoButtonColor = false,
+		}, row)
+		btn.MouseButton1Click:Connect(function()
+			local on = not Config.SkipTiers[t.name]
+			Config.SkipTiers[t.name] = on or nil
+			track.BackgroundColor3 = on and C.bad or C.off
+			knob.Position = on and UDim2.fromOffset(19, 3) or UDim2.fromOffset(3, 3)
+		end)
+	end
 end
 
--- ========== PAGE: FILTER ==========
-
+-- ========== PAGE INFO ==========
 do
-    local card = addCard(pFilter, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+	local p = pages[3]
+	local s = addSection(p, "STATS")
+	ui.killsLbl = addLabel(s, "Catches: 0", true)
+	ui.lastLbl = addLabel(s, "Last: —", false)
 
-    addToggle(card, "Skip Special", nil, "SkipSpecial", false)
-    addToggle(card, "Skip Unknown Tier", nil, "SkipUnknownTier", false)
-
-    mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 20),
-        BackgroundTransparency = 1,
-        Text = "Skip Tiers",
-        TextColor3 = C.sub,
-        Font = F_MED,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = nextOrder(),
-    }, card)
-
-    for _, t in ipairs(tierList) do
-        local row = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, 32),
-            BackgroundTransparency = 1,
-            LayoutOrder = nextOrder(),
-        }, card)
-
-        local dot = mk("Frame", {
-            Size = UDim2.fromOffset(10, 10),
-            Position = UDim2.fromOffset(0, 13),
-            BackgroundColor3 = tierColor(t.name),
-            BorderSizePixel = 0,
-        }, row)
-        corner(dot, 5)
-
-        mk("TextLabel", {
-            Size = UDim2.new(1, -78, 1, 0),
-            Position = UDim2.fromOffset(18, 0),
-            BackgroundTransparency = 1,
-            Text = t.name,
-            TextColor3 = C.text,
-            Font = F_MED,
-            TextSize = 13,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextYAlignment = Enum.TextYAlignment.Center,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, row)
-
-        local track = mk("Frame", {
-            Size = UDim2.fromOffset(38, 20),
-            Position = UDim2.new(1, -40, 0.5, -10),
-            BackgroundColor3 = C.off,
-            BorderSizePixel = 0,
-        }, row)
-        corner(track, 10)
-
-        local knob = mk("Frame", {
-            Size = UDim2.fromOffset(14, 14),
-            Position = UDim2.fromOffset(3, 3),
-            BackgroundColor3 = Color3.new(1, 1, 1),
-            BorderSizePixel = 0,
-        }, track)
-        corner(knob, 7)
-
-        local function setSkip(on)
-            Config.SkipTiers[t.name] = on or nil
-            local col = on and C.bad or C.off
-            local pos = on and UDim2.fromOffset(21, 3) or UDim2.fromOffset(3, 3)
-            tw(track, { BackgroundColor3 = col }, 0.15)
-            tw(knob, { Position = pos }, 0.18, Enum.EasingStyle.Back)
-        end
-
-        local btn = mk("TextButton", {
-            Size = UDim2.fromScale(1, 1),
-            BackgroundTransparency = 1,
-            Text = "",
-            AutoButtonColor = false,
-        }, row)
-        btn.MouseButton1Click:Connect(function()
-            setSkip(not Config.SkipTiers[t.name])
-        end)
-    end
+	local h = addSection(p, "RECENT")
+	ui.histEmpty = addLabel(h, "No catches yet", false)
+	ui.histRows = {}
+	for i = 1, 6 do
+		local row = mk("TextLabel", {
+			Size = UDim2.new(1, 0, 0, 18),
+			BackgroundTransparency = 1,
+			Text = "",
+			TextColor3 = C.sub,
+			Font = FONT,
+			TextSize = 11,
+			TextXAlignment = Enum.TextXAlignment.Left,
+			TextTruncate = Enum.TextTruncate.AtEnd,
+			Visible = false,
+			LayoutOrder = nextOrder(),
+		}, h)
+		ui.histRows[i] = row
+	end
 end
 
--- ========== PAGE: INFO ==========
+-- ========== PAGE SETTINGS ==========
 do
-    local card = addCard(pInfo, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+	local p = pages[4]
+	local a = addSection(p, "ANIMATION")
+	addToggle(a, "No Animation", "NoAnimation", true)
+	addToggle(a, "Skip Intro", "SkipIntro", true)
+	addToggle(a, "Send Shot FX", "SendShotFx", true)
 
-    ui.killsLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 24),
-        BackgroundTransparency = 1,
-        Text = "Catches: 0",
-        TextColor3 = C.text,
-        Font = F_BOLD,
-        TextSize = 15,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = nextOrder(),
-    }, card)
+	local z = addSection(p, "ZONE")
+	addToggle(z, "Auto Switch Zone", "AutoSwitchZone", true)
+	addToggle(z, "Protect Rare Pet", "ProtectRare", true)
+	addSlider(z, "Switch After (s)", "SwitchAfter", 3, 30, 1)
+	addSlider(z, "Rare Top N", "RareTopN", 1, 6, 1)
 
-    ui.lastLbl = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 20),
-        BackgroundTransparency = 1,
-        Text = "Last: —",
-        TextColor3 = C.sub,
-        Font = F_REG,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        TextTruncate = Enum.TextTruncate.AtEnd,
-        LayoutOrder = nextOrder(),
-    }, card)
+	local s = addSection(p, "SHOOT")
+	addSlider(s, "Max Angle", "MaxAngle", 20, 120, 5)
+	addSlider(s, "Extra Delay", "ExtraDelay", 0, 20, 1)
 
-    mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
-        BackgroundTransparency = 1,
-        Text = "By Rarity",
-        TextColor3 = C.sub,
-        Font = F_MED,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = nextOrder(),
-    }, card)
+	local b = addSection(p, "BOOST")
+	addToggle(b, "Auto Boost", "AutoBoost", false)
+	addSlider(b, "Boost Delay", "BoostDelay", 1, 15, 1)
 
-    ui.rarWrap = mk("Frame", {
-        Size = UDim2.new(1, 0, 0, 0),
-        AutomaticSize = Enum.AutomaticSize.Y,
-        BackgroundTransparency = 1,
-        LayoutOrder = nextOrder(),
-    }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder, FillDirection = Enum.FillDirection.Horizontal, Wraps = true }, ui.rarWrap)
+	local u = addSection(p, nil)
+	local unloadBtn = mk("TextButton", {
+		Size = UDim2.new(1, 0, 0, 32),
+		BackgroundColor3 = Color3.fromRGB(70, 30, 35),
+		BorderSizePixel = 0,
+		Text = "Unload Script",
+		TextColor3 = C.text,
+		Font = FONT_M,
+		TextSize = 12,
+		AutoButtonColor = false,
+		LayoutOrder = nextOrder(),
+	}, u)
+	corner(unloadBtn, 8)
+	unloadBtn.MouseButton1Click:Connect(function()
+		if env.CW_Unload then env.CW_Unload() end
+	end)
 end
 
-do
-    local card = addCard(pInfo, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 10), PaddingBottom = UDim.new(0, 10) }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+-- Toast
+local Toast = mk("TextLabel", {
+	AnchorPoint = Vector2.new(0.5, 0),
+	Position = UDim2.new(0.5, 0, 0, -50),
+	Size = UDim2.fromOffset(0, 30),
+	AutomaticSize = Enum.AutomaticSize.X,
+	BackgroundColor3 = C.panel,
+	BorderSizePixel = 0,
+	Text = "",
+	TextColor3 = C.text,
+	Font = FONT_M,
+	TextSize = 12,
+	Visible = false,
+	ZIndex = 50,
+}, ToggleGui)
+corner(Toast, 8)
+mk("UIStroke", { Color = C.accent, Thickness = 1 }, Toast)
+pad(Toast, 12, 12, 0, 0)
 
-    mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 18),
-        BackgroundTransparency = 1,
-        Text = "Recent Catches",
-        TextColor3 = C.sub,
-        Font = F_MED,
-        TextSize = 12,
-        TextXAlignment = Enum.TextXAlignment.Left,
-        LayoutOrder = nextOrder(),
-    }, card)
-
-    ui.histEmpty = mk("TextLabel", {
-        Size = UDim2.new(1, 0, 0, 20),
-        BackgroundTransparency = 1,
-        Text = "No catches yet",
-        TextColor3 = C.sub,
-        Font = F_REG,
-        TextSize = 12,
-        LayoutOrder = nextOrder(),
-    }, card)
-
-    ui.histRows = {}
-    for i = 1, 8 do
-        local row = mk("Frame", {
-            Size = UDim2.new(1, 0, 0, 32),
-            BackgroundColor3 = C.panel,
-            BorderSizePixel = 0,
-            Visible = false,
-            LayoutOrder = nextOrder(),
-        }, card)
-        corner(row, 10)
-
-        local bar = mk("Frame", {
-            Size = UDim2.fromOffset(4, 22),
-            Position = UDim2.fromOffset(8, 7),
-            BackgroundColor3 = C.accent,
-            BorderSizePixel = 0,
-        }, row)
-        corner(bar, 2)
-
-        local nameL = mk("TextLabel", {
-            Size = UDim2.new(1, -100, 0, 16),
-            Position = UDim2.fromOffset(18, 4),
-            BackgroundTransparency = 1,
-            Text = "",
-            TextColor3 = C.text,
-            Font = F_MED,
-            TextSize = 12,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, row)
-
-        local subL = mk("TextLabel", {
-            Size = UDim2.new(1, -100, 0, 14),
-            Position = UDim2.fromOffset(18, 18),
-            BackgroundTransparency = 1,
-            Text = "",
-            TextColor3 = C.sub,
-            Font = F_REG,
-            TextSize = 10,
-            TextXAlignment = Enum.TextXAlignment.Left,
-            TextTruncate = Enum.TextTruncate.AtEnd,
-        }, row)
-
-        local tag = mk("TextLabel", {
-            Size = UDim2.fromOffset(60, 20),
-            Position = UDim2.new(1, -68, 0.5, -10),
-            BackgroundColor3 = C.card,
-            Text = "",
-            TextColor3 = C.text,
-            Font = F_MED,
-            TextSize = 10,
-            BorderSizePixel = 0,
-        }, row)
-        corner(tag, 6)
-
-        ui.histRows[i] = { row = row, bar = bar, name = nameL, sub = subL, tag = tag }
-    end
+local toastId = 0
+local function notify(msg)
+	toastId += 1
+	local id = toastId
+	Toast.Text = msg
+	Toast.Visible = true
+	Toast.Position = UDim2.new(0.5, 0, 0, -50)
+	tw(Toast, { Position = UDim2.new(0.5, 0, 0, 16) }, 0.25)
+	task.delay(1.8, function()
+		if id ~= toastId then return end
+		tw(Toast, { Position = UDim2.new(0.5, 0, 0, -50) }, 0.2)
+		task.delay(0.25, function() if id == toastId then Toast.Visible = false end end)
+	end)
 end
 
--- ========== PAGE: SETTINGS ==========
-do
-    local card = addCard(pSet, 0)
-    mk("UIPadding", { PaddingLeft = UDim.new(0, 14), PaddingRight = UDim.new(0, 14), PaddingTop = UDim.new(0, 12), PaddingBottom = UDim.new(0, 12) }, card)
-    mk("UIListLayout", { Padding = UDim.new(0, 6), SortOrder = Enum.SortOrder.LayoutOrder }, card)
+-- Floating button
+local ToggleBtn = mk("TextButton", {
+	Size = UDim2.fromOffset(40, 40),
+	Position = UDim2.new(0, 10, 0.45, 0),
+	BackgroundColor3 = C.panel,
+	BorderSizePixel = 0,
+	Text = "SKY",
+	TextColor3 = C.text,
+	Font = FONT_B,
+	TextSize = 11,
+	AutoButtonColor = false,
+}, ToggleGui)
+corner(ToggleBtn, 20)
+mk("UIStroke", { Color = C.stroke, Thickness = 2 }, ToggleBtn)
 
-    addToggle(card, "No Animation", nil, "NoAnimation", true)
-    addToggle(card, "Skip Intro", nil, "SkipIntro", true)
-    addToggle(card, "Send Shot FX", nil, "SendShotFx", true)
-    addToggle(card, "Auto Boost", nil, "AutoBoost", false)
-    addToggle(card, "Auto Switch Zone", nil, "AutoSwitchZone", true)
-    addToggle(card, "Protect Rare Pet", nil, "ProtectRare", true)
-end
-
-addSlider(pSet, "Max Angle", "MaxAngle", 20, 120, 5)
-addSlider(pSet, "Extra Delay", "ExtraDelay", 0, 20, 1)
-addSlider(pSet, "Switch After (s)", "SwitchAfter", 3, 30, 1)
-addSlider(pSet, "Boost Delay", "BoostDelay", 1, 15, 1)
-addSlider(pSet, "Rare Top N", "RareTopN", 1, 6, 1)
-
-addButton(pSet, "Unload Script", function()
-    if env.CW_Unload then env.CW_Unload() end
-end, Color3.fromRGB(60, 30, 35))
-
--- ---------- Refresh UI ----------
-local function statusMeta()
-    if not Config.AutoHunt then return C.off end
-    if Stats.state:find("hunting") then return C.good end
-    if Stats.state:find("no gun") or Stats.state:find("no character") then return C.bad end
-    if Stats.state:find("no target") then return C.warn end
-    return C.accent
-end
-
-local function refreshUI()
-    local col = statusMeta()
-    ui.stateLbl.Text = Stats.state or "idle"
-    ui.stateLbl.TextColor3 = col
-
-    if Stats.target then
-        ui.targetLbl.Text = "Target: " .. Stats.target .. "  [" .. (Stats.targetTier or "?") .. "]"
-        ui.targetLbl.TextColor3 = tierColor(Stats.targetTier)
-    else
-        ui.targetLbl.Text = "Target: —"
-        ui.targetLbl.TextColor3 = C.sub
-    end
-
-    ui.killsLbl.Text = "Catches: " .. Stats.kills
-    ui.lastLbl.Text = "Last: " .. (Stats.last ~= "" and Stats.last or "—")
-
-    -- rarity tags
-    for _, c in ipairs(ui.rarWrap:GetChildren()) do
-        if c:IsA("TextLabel") then c:Destroy() end
-    end
-    local list = {}
-    for _, t in ipairs(tierList) do list[#list + 1] = t.name end
-    list[#list + 1] = "?"
-    local idx = 0
-    for _, nm in ipairs(list) do
-        local c = Stats.byTier[nm]
-        if c and c > 0 then
-            idx += 1
-            local tg = mk("TextLabel", {
-                Size = UDim2.fromOffset(0, 22),
-                AutomaticSize = Enum.AutomaticSize.X,
-                BackgroundColor3 = tierColor(nm),
-                Text = "  " .. nm .. " ×" .. c .. "  ",
-                TextColor3 = Color3.new(1, 1, 1),
-                Font = F_MED,
-                TextSize = 11,
-                BorderSizePixel = 0,
-                LayoutOrder = idx,
-            }, ui.rarWrap)
-            corner(tg, 7)
-        end
-    end
-
-    -- history
-    local h = Stats.history
-    ui.histEmpty.Visible = #h == 0
-    for i, r in ipairs(ui.histRows) do
-        local e = h[i]
-        if e then
-            r.row.Visible = true
-            r.name.Text = (e.special and "★ " or "") .. e.name
-            r.bar.BackgroundColor3 = tierColor(e.tier)
-            r.sub.Text = fmtAgo(os.clock() - e.t)
-                .. (e.scale and ("  •  x" .. e.scale) or "")
-                .. (e.mutation and ("  •  " .. e.mutation) or "")
-            r.tag.Text = e.tier
-            r.tag.BackgroundColor3 = tierColor(e.tier)
-        else
-            r.row.Visible = false
-        end
-    end
-
-    if ui.cwStroke then
-        ui.cwStroke.Color = (col == C.off) and C.stroke or col
-    end
-end
-
--- ---------- Menu open / close ----------
+-- Menu open/close
 local menuOpen = false
 local function setMenu(on)
-    menuOpen = on
-    if on then
-        Gui.Enabled = true
-        tw(Main, { GroupTransparency = 0 }, 0.25)
-        tw(MainScale, { Scale = 1 }, 0.35, Enum.EasingStyle.Back)
-    else
-        tw(Main, { GroupTransparency = 1 }, 0.18)
-        tw(MainScale, { Scale = 0.94 }, 0.18)
-        task.delay(0.2, function() if not menuOpen then Gui.Enabled = false end end)
-    end
+	menuOpen = on
+	Main.Visible = on
 end
+ToggleBtn.MouseButton1Click:Connect(function() setMenu(not menuOpen) end)
+CloseBtn.MouseButton1Click:Connect(function() setMenu(false) end)
 
 local minimized = false
 MinBtn.MouseButton1Click:Connect(function()
-    minimized = not minimized
-    tw(Main, { Size = UDim2.fromOffset(W, minimized and HEADER_H or H) }, 0.32, Enum.EasingStyle.Quint)
-    MinBtn.Text = minimized and "+" or "–"
+	minimized = not minimized
+	Main.Size = UDim2.fromOffset(WIN_W, minimized and 40 or WIN_H)
+	MinBtn.Text = minimized and "+" or "-"
 end)
-CloseBtn.MouseButton1Click:Connect(function() setMenu(false) end)
 
 -- Drag
-local drag, dragStart, startPos
-Header.InputBegan:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        drag = true
-        dragStart = i.Position
-        startPos = Main.Position
-    end
-end)
-track(UserInputService.InputChanged:Connect(function(i)
-    if drag and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
-        local d = i.Position - dragStart
-        Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
-    end
-end))
-track(UserInputService.InputEnded:Connect(function(i)
-    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        drag = false
-    end
-end))
-
--- Floating RZ button
-local ToggleBtn = mk("TextButton", {
-    Size = UDim2.fromOffset(40, 40),
-    Position = UDim2.new(0, 10, 0.5, -20),
-    BackgroundColor3 = C.panel,
-    AutoButtonColor = false,
-    Text = "SKY",
-    TextColor3 = C.text,
-    Font = F_BOLD,
-    TextSize = 14,
-    BorderSizePixel = 0,
-}, ToggleGui)
-corner(ToggleBtn, 20)
-ui.cwStroke = stroke(ToggleBtn, C.stroke, 2)
-pressFx(ToggleBtn)
-ToggleBtn.MouseButton1Click:Connect(function() setMenu(not menuOpen) end)
+do
+	local dragging, startIn, startPos
+	Header.InputBegan:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = true
+			startIn = i.Position
+			startPos = Main.Position
+		end
+	end)
+	track(UserInputService.InputChanged:Connect(function(i)
+		if dragging and (i.UserInputType == Enum.UserInputType.MouseMovement or i.UserInputType == Enum.UserInputType.Touch) then
+			local d = i.Position - startIn
+			Main.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + d.X, startPos.Y.Scale, startPos.Y.Offset + d.Y)
+		end
+	end))
+	track(UserInputService.InputEnded:Connect(function(i)
+		if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+			dragging = false
+		end
+	end))
+end
 
 track(UserInputService.InputBegan:Connect(function(i, gpe)
-    if gpe then return end
-    if i.KeyCode == Enum.KeyCode.RightShift then
-        setMenu(not menuOpen)
-    end
+	if gpe then return end
+	if i.KeyCode == Enum.KeyCode.RightShift then
+		setMenu(not menuOpen)
+	end
 end))
 
--- UI loops
+-- Status colors
+local function statusColor()
+	if not Config.AutoHunt then return C.off end
+	local s = Stats.state or ""
+	if s:find("protect") or s:find("targets") or s:find("hunting") then return C.good end
+	if s:find("no gun") or s:find("character") then return C.bad end
+	if s:find("empty") or s:find("no target") then return C.warn end
+	return C.accent
+end
+
+local function tierColor(name)
+	return C.accent
+end
+
+local function refreshUI()
+	local col = statusColor()
+	StatusDot.BackgroundColor3 = col
+	ui.stateLbl.Text = Stats.state or "idle"
+	ui.stateLbl.TextColor3 = col
+	if Stats.target and Stats.target ~= "" and Stats.target ~= "-" then
+		ui.targetLbl.Text = "Target: " .. tostring(Stats.target) .. " [" .. tostring(Stats.targetTier or "?") .. "]"
+	else
+		ui.targetLbl.Text = "Target: —"
+	end
+	ui.killsLbl.Text = "Catches: " .. tostring(Stats.kills or 0)
+	ui.lastLbl.Text = "Last: " .. (Stats.last ~= "" and Stats.last or "—")
+
+	local h = Stats.history or {}
+	ui.histEmpty.Visible = #h == 0
+	for i, row in ipairs(ui.histRows) do
+		local e = h[i]
+		if e then
+			row.Visible = true
+			row.Text = (e.special and "★ " or "") .. e.name .. "  ·  " .. e.tier
+		else
+			row.Visible = false
+		end
+	end
+end
+
 task.spawn(function()
-    while Running do
-        pcall(refreshUI)
-        task.wait(0.22)
-    end
+	while Running do
+		pcall(refreshUI)
+		task.wait(0.25)
+	end
 end)
 
 track(RunService.RenderStepped:Connect(function()
-    local col = statusMeta()
-    StatusDot.BackgroundColor3 = col
-    if Config.AutoHunt then
-        local p = 0.5 + 0.5 * math.sin(os.clock() * 3.8)
-        StatusDot.BackgroundTransparency = 0.4 * p
-        local s = 9 + 2 * p
-        StatusDot.Size = UDim2.fromOffset(s, s)
-        StatusDot.Position = UDim2.fromOffset(14 - (s - 9) / 2, 19 - (s - 9) / 2)
-    else
-        StatusDot.BackgroundTransparency = 0
-        StatusDot.Size = UDim2.fromOffset(9, 9)
-        StatusDot.Position = UDim2.fromOffset(14, 19)
-    end
+	if Config.AutoHunt then
+		local p = 0.5 + 0.5 * math.sin(os.clock() * 4)
+		StatusDot.BackgroundTransparency = 0.35 * p
+	else
+		StatusDot.BackgroundTransparency = 0
+	end
 end))
 
 Stats.onKill = function(e)
-    local top = {}
-    for i = 1, math.min(2, #tierList) do
-        top[tierList[i].name] = true
-    end
-    if e.special or top[e.tier] then
-        notify("★ " .. e.tier .. "  •  " .. e.name .. (e.mutation and (" (" .. e.mutation .. ")") or ""))
-    end
+	local top = {}
+	for i = 1, math.min(2, #tierList) do
+		top[tierList[i].name] = true
+	end
+	if e.special or top[e.tier] then
+		notify("★ " .. e.tier .. "  " .. e.name)
+	end
 end
 
--- ========== UNLOAD ==========
+-- UNLOAD
 env.CW_Unload = function()
-    Running = false
-    Stats.onKill = nil
-    for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
-    table.clear(Conns)
-    pcall(function() RunService:UnbindFromRenderStep("CW_Aim") end)
-    for _, h in ipairs(Hooks) do
-        if Orig[h.id] ~= nil then pcall(function() h.tbl[h.key] = Orig[h.id] end) end
-    end
-    pcall(function() applyZoneTiming(false) end)
-    pcall(function() Gui:Destroy() end)
-    pcall(function() ToggleGui:Destroy() end)
+	Running = false
+	Stats.onKill = nil
+	for _, c in ipairs(Conns) do pcall(function() c:Disconnect() end) end
+	table.clear(Conns)
+	pcall(function() RunService:UnbindFromRenderStep("CW_Aim") end)
+	for _, h in ipairs(Hooks) do
+		if Orig[h.id] ~= nil then pcall(function() h.tbl[h.key] = Orig[h.id] end) end
+	end
+	pcall(function() applyZoneTiming(false) end)
+	pcall(function() Gui:Destroy() end)
+	pcall(function() ToggleGui:Destroy() end)
 end
 
-
--- Keep GUI alive across cutscenes / respawn
 track(LocalPlayer.CharacterAdded:Connect(function()
-    task.defer(function()
-        if Gui and Gui.Parent == nil then Gui.Parent = guiParent end
-        if ToggleGui and ToggleGui.Parent == nil then ToggleGui.Parent = guiParent end
-    end)
+	task.defer(function()
+		if Gui and Gui.Parent == nil then Gui.Parent = guiParent end
+		if ToggleGui and ToggleGui.Parent == nil then ToggleGui.Parent = guiParent end
+	end)
 end))
 
--- Start
-selectTab(1, true)
+-- START
+selectTab(1)
 setMenu(true)
-task.delay(0.45, function()
-    notify("SKY HUB " .. VERSION .. "  •  Owner: LUCAC")
-    if #missing > 0 then
-        task.delay(2.0, function()
-            notify("Missing: " .. table.concat(missing, ", "))
-        end)
-    end
+task.delay(0.4, function()
+	notify("SKY HUB " .. VERSION .. "  |  LUCAC")
+	if #missing > 0 then
+		task.delay(1.8, function()
+			notify("Missing: " .. table.concat(missing, ", "))
+		end)
+	end
 end)
